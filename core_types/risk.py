@@ -12,7 +12,7 @@ class ConfirmMode(StrEnum):
 
 
 class RiskClass(StrEnum):
-    """Risk classes defined in Technical Roadmap Section 6.1."""
+    """Risk classes for catalog services."""
 
     R0_READ = "R0_READ"
     R1_CONFIG = "R1_CONFIG"

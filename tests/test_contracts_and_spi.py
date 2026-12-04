@@ -5,11 +5,8 @@ from __future__ import annotations
 import threading
 import time
 
-import pytest
-
 from adapter_spi import (
     ABORT_LATENCY_SLA_MS,
-    GRBL_SUBSET_CAPABILITIES,
     ActionDriver,
     ActionRequest,
     InMemoryFakeAdapter,
@@ -18,12 +15,9 @@ from adapter_spi import (
 from core_types import (
     ApiDialect,
     CanonicalMachineState,
-    ErrorCode,
-    ExitCode,
     HardwareFaultError,
     MachineLifecycle,
     RiskClass,
-    UnsupportedCapabilityError,
 )
 
 
@@ -36,23 +30,21 @@ def test_in_memory_adapter_satisfies_spi_protocols() -> None:
 def test_abort_now_completes_under_100ms_during_action_driver_deadlock() -> None:
     """Compliance invariant: SupervisorChannel.abort_now() is lock-free and <100ms."""
     deadlock_gate = threading.Event()
-    adapter = InMemoryFakeAdapter(deadlock_event=deadlock_gate)
+    started = threading.Event()
+    adapter = InMemoryFakeAdapter(deadlock_event=deadlock_gate, action_started_event=started)
     adapter.detect()
 
     action_error: list[BaseException] = []
-    started = threading.Event()
 
     def _blocked_driver() -> None:
-        started.set()
         try:
-            adapter.execute(ActionRequest(service="motion.home_all", args={}, timeout_s=10.0))
+            adapter.execute(ActionRequest(service="relay.close", args={}, timeout_s=10.0))
         except BaseException as exc:
             action_error.append(exc)
 
     worker = threading.Thread(target=_blocked_driver, daemon=True)
     worker.start()
     assert started.wait(timeout=1.0)
-    time.sleep(0.02)  # Ensure worker holds _action_lock and blocks on deadlock_gate
 
     t0 = time.perf_counter()
     abort_result = adapter.abort_now()
@@ -72,18 +64,24 @@ def test_abort_now_completes_under_100ms_during_action_driver_deadlock() -> None
     assert state.homed == frozenset()
 
 
-def test_grbl_subset_rejects_tool_pickup_honestly() -> None:
-    """GRBL subset must never fabricate tool state; must raise UnsupportedCapabilityError."""
-    grbl_fake = InMemoryFakeAdapter(
-        target="grbl_sim",
-        api_mode=ApiDialect.GRBL_SERIAL_TCP,
-        capabilities=GRBL_SUBSET_CAPABILITIES,
+def test_generic_protocol_properties_and_custom_handlers() -> None:
+    def toggle(request: ActionRequest, properties: dict) -> dict:
+        properties["contact_closed"] = not properties["contact_closed"]
+        return {"channel": request.args["channel"]}
+
+    fake = InMemoryFakeAdapter(
+        custom_handlers={"relay.toggle": toggle},
+        capabilities=frozenset({"relay_control", "abort_oob"}),
+        initial_properties={"contact_closed": False},
     )
-    grbl_fake.detect()
-    with pytest.raises(UnsupportedCapabilityError) as exc_info:
-        grbl_fake.execute(ActionRequest(service="tool.pickup", args={"tool_id": 0}, timeout_s=5.0))
-    assert exc_info.value.code == ErrorCode.E_UNSUPPORTED_CAPABILITY
-    assert exc_info.value.exit_code == ExitCode.INVALID_USAGE
+    assert fake.detect().capabilities == {"relay_control", "abort_oob"}
+    fake.execute(ActionRequest("relay.close", {}, 1, protocol={
+        "property": "contact_closed", "value": True,
+    }))
+    assert fake.await_settled(1).properties["contact_closed"] is True
+    result = fake.execute(ActionRequest("relay.toggle", {"channel": 3}, 1))
+    assert result.raw["channel"] == 3
+    assert fake.await_settled(1).properties["contact_closed"] is False
 
 
 def test_generic_non_motion_device_state_uses_properties() -> None:

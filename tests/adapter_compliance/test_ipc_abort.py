@@ -1,99 +1,59 @@
+"""Verify independent SCPI abort from a second CLI process during a blocked query."""
+
+from __future__ import annotations
+
 import json
 import subprocess
 import sys
-import tempfile
-import threading
-import time
-from pathlib import Path
+from contextlib import closing
 
 import pytest
-from adapters.grbl_sim import create_adapter
+from tests.test_generic_adapters import SCPI_BUNDLE, ScpiPSU, running
 
-from adapter_spi import ABORT_LATENCY_SLA_MS, AdapterConfig
-from compiler.loader import load_bundle
-from core_types import ExitCode, MachineLifecycle
-from daemon.ipc import DaemonIPCServer
-from daemon.registry import AdapterRegistry
-from daemon.service import DeviceDaemon
-
-_BUNDLE = Path(__file__).resolve().parents[2] / "bundles" / "jubilee"
+from adapter_spi import ABORT_LATENCY_SLA_MS
+from compiler import load_bundle
+from core_types import ErrorCode, ExitCode
+from daemon import DaemonTCPServer, DeviceDaemon
 
 
-@pytest.mark.usefixtures("require_autodna")
-def test_second_process_aborts_grbl_diagonal():
-    pair = create_adapter(AdapterConfig("grbl_sim", options={"time_scale": 30}))
-    registry = AdapterRegistry(load_entry_points=False)
-    registry.register("grbl_sim", lambda _: pair)
-
-    with tempfile.TemporaryDirectory(dir=Path(__file__).parent, prefix=".ipc-") as directory:
-        socket = Path(directory) / "cli.sock"
-        daemon = DeviceDaemon(bundle=load_bundle(_BUNDLE), registry=registry)
-        server = DaemonIPCServer(socket_path=socket, daemon=daemon)
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        client = """
-import json
-import sys
-from pathlib import Path
-from daemon.ipc import DaemonIPCClient
-
-response = DaemonIPCClient(Path(sys.argv[1])).call(**json.loads(sys.argv[2]))
-print(json.dumps(response))
-raise SystemExit(response["exit_code"])
-"""
-
-        def command(service, *, confirm=False, **args):
-            request = {"target": "grbl_sim", "service": service, "confirm": confirm, "args": args}
-            return [sys.executable, "-B", "-c", client, str(socket), json.dumps(request)]
-
-        motion = None
-        try:
-            for startup in (command("sys.detect"), command("motion.home_all", confirm=True)):
-                result = subprocess.run(
-                    startup,
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                )
-                assert result.returncode == ExitCode.OK, result.stdout + result.stderr
-
-            motion = subprocess.Popen(
-                command("motion.move_to", x=90, y=90, z=5, speed=60),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+def test_second_cli_process_aborts_a_blocked_scpi_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = ScpiPSU()
+    target = "scpi_sim"
+    token = "compliance-ipc-token"
+    monkeypatch.setenv("CLI_DEVICE_IPC_TOKEN", token)
+    with running(host), closing(DeviceDaemon(
+        bundle=load_bundle(SCPI_BUNDLE), endpoint_overrides={target: host.endpoint},
+    )) as daemon:
+        server = DaemonTCPServer(listen="tcp://127.0.0.1:0", daemon=daemon, auth_token=token)
+        with running(server):
+            cli = [
+                sys.executable, "-m", "cli.main", "--json", "--bundle", str(SCPI_BUNDLE),
+                "--target", target, "--listen", server.listen_uri,
+            ]
+            detected = subprocess.run(
+                [*cli, "sys", "detect"], capture_output=True, text=True, timeout=5, check=True,
             )
-            deadline = time.monotonic() + 5
-            while pair.supervisor.poll_state().lifecycle != MachineLifecycle.MOVING:
-                if motion.poll() is not None:
-                    output, errors = motion.communicate()
-                    raise AssertionError(output + errors)
-                assert time.monotonic() < deadline
-                time.sleep(0.005)
-            abort = subprocess.run(
-                command("sys.abort"),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
-            aborted = json.loads(abort.stdout)
-            assert abort.returncode == ExitCode.OK, abort.stdout + abort.stderr
-            assert aborted["data"]["abort"]["latency_ms"] < ABORT_LATENCY_SLA_MS
-            assert aborted["state"]["estop_latched"]
-            stopped = pair.supervisor.poll_state()
-            assert stopped.lifecycle == MachineLifecycle.HALTED
-            assert 0 < stopped.position.x < 90
-            assert stopped.position.x == stopped.position.y
-            assert not stopped.homed
-            output, errors = motion.communicate(timeout=5)
-            assert motion.returncode != ExitCode.OK, output + errors
-            assert pair.supervisor.poll_state().position == stopped.position
-        finally:
-            if motion is not None and motion.poll() is None:
-                motion.kill()
-                motion.communicate(timeout=5)
-            server.shutdown()
-            server.server_close()
-            worker.join(timeout=2)
+            assert json.loads(detected.stdout)["ok"]
+            with subprocess.Popen(
+                [*cli, "instrument", "read-probe", "--channel", "4"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as probe:
+                try:
+                    assert host.probe_blocked.wait(1)
+                    aborted = subprocess.run(
+                        [*cli, "sys", "abort"], capture_output=True, text=True,
+                        timeout=5, check=True,
+                    )
+                    reply = json.loads(aborted.stdout)
+                    assert reply["data"]["abort"]["latency_ms"] < ABORT_LATENCY_SLA_MS
+                    assert reply["state"]["estop_latched"]
+                    assert host.stopped.wait(1)
+                    assert host.commands[-2][0] == "MEAS:TEMP? CH4"
+                    assert host.commands[-1][0] == "OUTP OFF"
+                    assert host.commands[-1][1] != host.commands[-2][1]
+                    assert probe.poll() is None
+                finally:
+                    host.release_probe.set()
+                stdout, stderr = probe.communicate(timeout=5)
+                assert probe.returncode == ExitCode.EXECUTION_ERROR, stderr
+                assert json.loads(stdout)["error"]["code"] == ErrorCode.E_HARDWARE_FAULT

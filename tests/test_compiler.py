@@ -12,92 +12,64 @@ from compiler.ingestor import draft_bundle
 from compiler.loader import BundleValidationError, load_bundle, validate_bundle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-JUBILEE_BUNDLE_DIR = REPO_ROOT / "bundles" / "jubilee"
-JUBILEE_GENERATED_DIR = REPO_ROOT / "docs" / "generated" / "jubilee"
+SCPI_BUNDLE_DIR = REPO_ROOT / "bundles" / "scpi_psu"
+SCPI_GENERATED_DIR = REPO_ROOT / "docs" / "generated" / "scpi_psu"
 RADIO_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "open_radio"
 
 
-def test_jubilee_bundle_loads_validates_and_reflects_real_machine_facts() -> None:
-    bundle = load_bundle(JUBILEE_BUNDLE_DIR)
+def test_scpi_psu_bundle_loads_and_validates() -> None:
+    bundle = load_bundle(SCPI_BUNDLE_DIR)
     validate_bundle(bundle)
 
-    assert bundle.device.device_id == "jubilee"
-    assert "Duet" in bundle.device.hookup.primary_interface
-    assert "HTTP" in bundle.device.hookup.primary_interface
-    assert "M400" in bundle.device.hookup.completion_semantics
-    assert "idle" in bundle.device.hookup.completion_semantics
-    assert "/rr_gcode" in bundle.device.hookup.completion_semantics
-    assert "M112" in bundle.device.hookup.estop_policy
-    assert "physical" in bundle.device.hookup.estop_policy.lower()
-
-    # GRBL sim is honestly capability-limited and NOT real Jubilee
-    grbl = bundle.device.targets["grbl_sim"]
-    assert "tool_lock_u" not in grbl.capabilities
-    assert "rrf_object_model" not in grbl.capabilities
-    assert "NOT a real Jubilee" in grbl.notes
-
-    # Default catalog omits expert escape hatches
-    default_names = {svc.name for svc in bundle.catalog.default_agent_services()}
-    expert_names = {svc.name for svc in bundle.catalog.expert_services()}
-    assert {
-        "sys.detect",
-        "sys.status",
-        "sys.preflight",
-        "sys.abort",
-        "motion.home_all",
-        "tool.pickup",
-        "motion.move_well",
-        "tool.park",
-    } <= default_names
-    assert {"expert.gcode", "expert.tool_lock", "expert.tool_unlock"} <= expert_names
-    assert default_names.isdisjoint(expert_names)
+    assert bundle.device.device_id == "scpi_psu"
+    assert bundle.device.display_name == "OpenPSU-305"
+    assert bundle.device.device_kind == "power_supply"
+    assert bundle.device.safety_limits["voltage_v"].max_value == 30
+    assert bundle.device.safety_limits["channel"].max_value == 4
+    profiles = bundle.device.targets
+    assert set(profiles) == {"in_memory", "scpi_sim", "hardware_real"}
+    assert "expert_raw" in profiles["in_memory"].capabilities
+    assert not profiles["scpi_sim"].is_real_hardware
+    assert profiles["hardware_real"].is_real_hardware
+    assert profiles["scpi_sim"].adapter_options == profiles["hardware_real"].adapter_options
+    assert {svc.name for svc in bundle.catalog.default_agent_services()} == {
+        "sys.detect", "sys.status", "sys.preflight", "sys.abort", "sys.reset_estop",
+        "instrument.read_probe", "instrument.set_voltage", "instrument.enable_output",
+        "instrument.disable_output",
+    }
+    assert {svc.name for svc in bundle.catalog.expert_services()} == {"expert.send_raw_scpi"}
 
 
-def test_compiler_builds_jubilee_artifacts_and_detects_drift(tmp_path: Path) -> None:
-    out_dir = tmp_path / "jubilee_gen"
-    result = build_bundle(JUBILEE_BUNDLE_DIR, out_dir, check=False)
+def test_compiler_builds_scpi_psu_artifacts_and_detects_drift(tmp_path: Path) -> None:
+    result = build_bundle(SCPI_BUNDLE_DIR, tmp_path)
     assert len(result.written_files) == 3
 
-    skill_md = (out_dir / "SKILL.md").read_text(encoding="utf-8")
-    hookup_md = (out_dir / "HOOKUP.md").read_text(encoding="utf-8")
-    schema = json.loads((out_dir / "cli_schema.json").read_text(encoding="utf-8"))
+    skill_path = tmp_path / "SKILL.md"
+    skill = skill_path.read_text()
+    assert "DO NOT EDIT" in skill
+    assert "sys.preflight" in skill
+    assert "instrument.enable_output" in skill
+    assert "expert.send_raw_scpi" not in skill
 
-    # SKILL.md stays concise and omits expert commands
-    assert "DO NOT EDIT" in skill_md
-    assert "sys.preflight" in skill_md or "sys preflight" in skill_md
-    assert "motion.move_well" in skill_md or "move-well" in skill_md
-    assert "expert.gcode" not in skill_md
-    assert "expert.tool_unlock" not in skill_md
-    assert "reprap" not in skill_md.lower()  # Never hardcode default password
+    hookup = (tmp_path / "HOOKUP.md").read_text()
+    for expected in ("192.168.10.50", "*OPC?", "OUTP OFF", "sec-wiring",
+                     "sec-physical-estop", "sec-troubleshooting"):
+        assert expected in hookup
 
-    # HOOKUP.md preserves all real-machine wiring, completion, e-stop, and GRBL disclaimer
-    assert "192.168.1.2" in hookup_md
-    assert "192.168.1.3" in hookup_md
-    assert "M400" in hookup_md
-    assert "M112" in hookup_md
-    assert "sec-troubleshooting" in hookup_md
-    assert "GRBL" in hookup_md
+    schema = json.loads((tmp_path / "cli_schema.json").read_text())
+    assert schema["device_id"] == "scpi_psu"
+    services = {service["name"]: service for service in schema["services"]}
+    assert services["instrument.enable_output"]["requires_confirm"]
+    assert services["expert.send_raw_scpi"]["expert_only"]
 
-    # cli_schema.json describes groups and services dynamically
-    assert schema["device_id"] == "jubilee"
-    service_names = {s["name"] for s in schema["services"]}
-    assert "motion.move_well" in service_names
-    assert "expert.gcode" in service_names
-
-    # --check passes immediately after build
-    check_res = build_bundle(JUBILEE_BUNDLE_DIR, out_dir, check=True)
-    assert check_res.checked is True
-
-    # Manual edit triggers drift failure under --check
-    (out_dir / "SKILL.md").write_text(skill_md + "\nhand edited\n", encoding="utf-8")
+    assert build_bundle(SCPI_BUNDLE_DIR, tmp_path, check=True).checked
+    skill_path.write_text(skill + "\nhand edited\n")
     with pytest.raises(BuildDriftError):
-        build_bundle(JUBILEE_BUNDLE_DIR, out_dir, check=True)
+        build_bundle(SCPI_BUNDLE_DIR, tmp_path, check=True)
 
 
-def test_checked_in_jubilee_generated_docs_match_yaml() -> None:
-    """CI invariant: docs/generated/jubilee must match bundles/jubilee without drift."""
-    result = build_bundle(JUBILEE_BUNDLE_DIR, JUBILEE_GENERATED_DIR, check=True)
-    assert result.checked is True
+def test_checked_in_scpi_psu_generated_docs_match_yaml() -> None:
+    assert build_bundle(SCPI_BUNDLE_DIR, SCPI_GENERATED_DIR, check=True).checked
 
 
 def test_generic_ingestor_drafts_and_compiles_open_radio_from_manual_and_host_api(
@@ -145,22 +117,29 @@ def test_generic_ingestor_drafts_and_compiles_open_radio_from_manual_and_host_ap
     assert "OpenRadio-100" in skill
     assert "radio.tune" in skill
     assert "send_raw_at" not in skill  # Expert service omitted from agent SKILL.md
-    assert "Jubilee" not in skill
-    assert "Jubilee" not in hookup
+    assert "OpenRadio-100" in hookup
 
 
-def test_validator_rejects_hardcoded_default_password(tmp_path: Path) -> None:
-    bad_dir = tmp_path / "bad_bundle"
-    bad_dir.mkdir()
-    device_yaml = (JUBILEE_BUNDLE_DIR / "device.yaml").read_text(encoding="utf-8")
-    device_yaml = device_yaml.replace("http://192.168.1.2", "http://192.168.1.2?password=reprap")
-    (bad_dir / "device.yaml").write_text(device_yaml, encoding="utf-8")
-    (bad_dir / "catalog.yaml").write_text(
-        (JUBILEE_BUNDLE_DIR / "catalog.yaml").read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    with pytest.raises(BundleValidationError):
-        bundle = load_bundle(bad_dir)
-        validate_bundle(bundle)
+@pytest.mark.parametrize("assignment", [
+    "password=sample-secret",
+    "password: 'sample secret'",
+    "http_password: sample-secret",
+    'api_key: "sample-secret"',
+    '"bearer_token": sample-secret',
+])
+def test_loader_rejects_hardcoded_credentials(tmp_path: Path, assignment: str) -> None:
+    device_yaml = (SCPI_BUNDLE_DIR / "device.yaml").read_text()
+    (tmp_path / "device.yaml").write_text(f"{device_yaml}\n# {assignment}\n")
+    (tmp_path / "catalog.yaml").write_bytes((SCPI_BUNDLE_DIR / "catalog.yaml").read_bytes())
+    with pytest.raises(BundleValidationError, match="Hardcoded secret"):
+        load_bundle(tmp_path)
+
+
+def test_loader_accepts_environment_credential_reference(tmp_path: Path) -> None:
+    device_yaml = (SCPI_BUNDLE_DIR / "device.yaml").read_text()
+    (tmp_path / "device.yaml").write_text(device_yaml + '\napi_key: "${DEVICE_API_KEY}"\n')
+    (tmp_path / "catalog.yaml").write_bytes((SCPI_BUNDLE_DIR / "catalog.yaml").read_bytes())
+    validate_bundle(load_bundle(tmp_path))
 
 
 def test_loader_reports_missing_nested_fields_as_bundle_validation_error(tmp_path: Path) -> None:

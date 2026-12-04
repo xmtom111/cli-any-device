@@ -65,7 +65,8 @@ def _load_schema_for_bundle(bundle_ref: str, *, use_generated: bool = True) -> d
         validate_bundle(loaded)
         return render_cli_schema(loaded)
     schema_path = REPO_ROOT / "docs" / "generated" / loaded.device.device_id / "cli_schema.json"
-    if schema_path.exists():
+    canonical_dir = REPO_ROOT / "bundles" / loaded.device.device_id
+    if bundle_dir == canonical_dir and schema_path.is_file():
         parsed = json.loads(schema_path.read_text(encoding="utf-8"))
         if isinstance(parsed, dict) and parsed.get("device_id") == loaded.device.device_id:
             return parsed
@@ -80,8 +81,6 @@ def _format_state_brief(state: dict[str, Any]) -> str:
         parts.append("ESTOP=LATCHED")
     if state.get("homed"):
         parts.append(f"homed={','.join(state['homed'])}")
-    if state.get("active_tool") is not None:
-        parts.append(f"tool={state['active_tool']}")
     pos = state.get("pos")
     if isinstance(pos, dict) and pos:
         coords = " ".join(f"{k}={v}" for k, v in pos.items())
@@ -339,7 +338,7 @@ def bundle_group() -> None:
     "device_kind",
     default="generic_machine",
     show_default=True,
-    help="Device category (e.g. instrument, engraver, lamp, motion_platform).",
+    help="Device category (e.g. power_supply, instrument, relay, vehicle_ecu).",
 )
 @click.option(
     "--interface",

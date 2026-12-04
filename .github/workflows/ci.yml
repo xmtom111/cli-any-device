@@ -24,7 +24,7 @@ jobs:
       - run: pytest -v
       - run: mypy
       - run: ruff check
-      - run: cli-device bundle build jubilee --check
+      - run: cli-device bundle build scpi_psu --check
       - name: Build and smoke-test the wheel
         run: |
           python -m build --wheel --outdir "$RUNNER_TEMP/cad-dist"
@@ -41,7 +41,7 @@ jobs:
 
           adapters = entry_points(group="cli_any_device.adapters")
           assert {ep.name for ep in adapters} == {
-              "duet_rrf", "grbl_sim", "http_json", "moonraker_http", "mujoco_twin", "scpi_generic",
+              "http_json", "moonraker_http", "scpi_generic",
           }
           assert all(callable(ep.load()) for ep in adapters)
           PY

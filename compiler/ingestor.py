@@ -76,27 +76,15 @@ _UNIT_ALIASES: dict[str, set[str]] = {
 }
 
 _OUTPUT_DEVICE_KINDS = frozenset(
-    {"radio", "instrument", "psu", "power_supply", "sensor", "probe", "transceiver"}
+    {"radio", "instrument", "psu", "power_supply", "relay", "sensor", "probe", "transceiver"}
 )
 
 
-def _is_rrf_interface(interface_type: str) -> bool:
-    low = interface_type.lower()
-    return "rrf" in low or "duet" in low
-
-
-def _default_fail_safe(
-    *,
-    interface_type: str,
-    device_kind: str,
-    risk_class: str,
-) -> str:
+def _default_fail_safe(*, device_kind: str, risk_class: str) -> str:
     if risk_class in ("R0_READ", "R1_CONFIG"):
         return "none"
-    if _is_rrf_interface(interface_type):
-        return "abort_m112" if risk_class in ("R3_PHYSICAL_INIT", "R4_EXPERT") else "halt_motion"
     if device_kind.lower() in _OUTPUT_DEVICE_KINDS:
-        return "disable_output" if risk_class == "R2_MOTION" else "adapter_abort"
+        return "disable_output"
     return "adapter_abort"
 
 
@@ -106,7 +94,7 @@ def _classify_method(name: str, doc: str) -> tuple[str, str, bool, bool]:
     doc_low = doc.lower()
     if any(tok in low for tok in ("raw", "gcode", "scpi", "send_cmd", "send_at", "unlock")):
         return ("expert", "R4_EXPERT", True, True)
-    if any(tok in low for tok in ("home", "calibrate", "init", "pickup", "park", "reset")):
+    if any(tok in low for tok in ("home", "calibrate", "init", "reset")):
         return ("", "R3_PHYSICAL_INIT", True, False)
     if any(
         tok in low
@@ -175,7 +163,6 @@ def _extract_host_api_services(
     default_group: str,
     primary_capability: str,
     *,
-    interface_type: str,
     device_kind: str,
 ) -> list[dict[str, Any]]:
     services: list[dict[str, Any]] = []
@@ -221,7 +208,6 @@ def _extract_host_api_services(
             preconditions = ["detected", "not_estop_latched"]
             postconditions = ["idle"] if risk_class != "R0_READ" else []
             fail_safe = _default_fail_safe(
-                interface_type=interface_type,
                 device_kind=device_kind,
                 risk_class=risk_class,
             )
@@ -457,7 +443,7 @@ def draft_bundle(
     host_api_paths: Sequence[Path] = (),
     output_dir: Path,
 ) -> Path:
-    """Draft device.yaml and catalog.yaml for ANY open-source machine from interface + inputs."""
+    """Draft device.yaml and catalog.yaml from interface details and source inputs."""
     clean_id = re.sub(r"[^a-z0-9_]+", "_", device_id.lower()).strip("_")
     default_group = re.sub(r"[^a-z0-9_]+", "_", device_kind.lower()).strip("_") or clean_id
     primary_cap = f"{default_group}_control"
@@ -467,13 +453,11 @@ def draft_bundle(
         host_api_paths,
         default_group,
         primary_cap,
-        interface_type=interface_type,
         device_kind=device_kind,
     )
     limits = _bind_limits_to_service_args(raw_limits, extracted_services)
 
     reset_fail_safe = _default_fail_safe(
-        interface_type=interface_type,
         device_kind=device_kind,
         risk_class="R3_PHYSICAL_INIT",
     )

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import select
 import subprocess
 from dataclasses import replace
@@ -17,7 +16,7 @@ import yaml
 from compiler import load_bundle, render_skill_md
 from compiler.builder import MAX_SKILL_LINES
 from core_types import ErrorCode, ExitCode
-from test_security_and_ergonomics import (
+from tests.test_security_and_ergonomics import (
     BUNDLE,
     REPO_ROOT,
     TARGET,
@@ -26,9 +25,9 @@ from test_security_and_ergonomics import (
     _human,
     _real_daemon,
 )
-from test_security_and_ergonomics import isolated_cli_config as isolated_cli_config
+from tests.test_security_and_ergonomics import isolated_cli_config as isolated_cli_config
 
-JUBILEE_SKILL = REPO_ROOT / "docs/generated/jubilee/SKILL.md"
+SCPI_SKILL = REPO_ROOT / "docs/generated/scpi_psu/SKILL.md"
 META_SKILL = REPO_ROOT / "skills/cli-any-device-onboard/SKILL.md"
 
 
@@ -42,11 +41,11 @@ def _frontmatter(text: str, name: str) -> dict[str, Any]:
 
 
 def test_generated_skill_frontmatter_and_drift_gate() -> None:
-    text = JUBILEE_SKILL.read_text(encoding="utf-8")
-    _frontmatter(text, "cli-device-jubilee")
+    text = SCPI_SKILL.read_text(encoding="utf-8")
+    _frontmatter(text, "cli-device-scpi_psu")
     assert len(text.splitlines()) <= MAX_SKILL_LINES
     result = subprocess.run(
-        [_entrypoint("cli-device"), "bundle", "build", "jubilee", "--check"],
+        [_entrypoint("cli-device"), "bundle", "build", "scpi_psu", "--check"],
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -62,10 +61,10 @@ def test_large_catalog_keeps_skill_within_line_budget() -> None:
     text = render_skill_md(replace(bundle, device=device, catalog=replace(
         bundle.catalog, services=services,
     )))
-    metadata = _frontmatter(text, "cli-device-jubilee")
+    metadata = _frontmatter(text, "cli-device-scpi_psu")
     assert device.display_name.replace("\n", " ") in metadata["description"]
     assert len(text.splitlines()) <= MAX_SKILL_LINES
-    assert "More commands: cli-device --bundle jubilee --help" in text
+    assert "More commands: cli-device --bundle scpi_psu --help" in text
     assert "E-stop policy" in text
 
 
@@ -86,7 +85,7 @@ def test_onboarding_skill_frontmatter_and_protocol() -> None:
 @pytest.mark.parametrize(
     ("selection", "name", "source"),
     [
-        ("jubilee", "cli-device-jubilee", JUBILEE_SKILL),
+        ("scpi_psu", "cli-device-scpi_psu", SCPI_SKILL),
         ("--meta", "cli-any-device-onboard", META_SKILL),
     ],
 )
@@ -100,15 +99,15 @@ def test_skill_install_all(tmp_path: Path, selection: str, name: str, source: Pa
 
 
 def test_install_default_bundle_to_custom_directory(tmp_path: Path) -> None:
-    _agent("use", "jubilee", "--target", TARGET)
+    _agent("use", "scpi_psu", "--target", TARGET)
     dest = tmp_path / "custom skills"
     installed = _agent("skill", "install", "--dest", str(dest), "--project-dir", str(tmp_path))
-    path = dest / "cli-device-jubilee" / "SKILL.md"
+    path = dest / "cli-device-scpi_psu" / "SKILL.md"
     assert installed["paths"] == [str(path)]
-    assert path.read_bytes() == JUBILEE_SKILL.read_bytes()
+    assert path.read_bytes() == SCPI_SKILL.read_bytes()
 
 
-@pytest.mark.parametrize("selection", [(), ("jubilee", "--meta"), ("missing-bundle",)])
+@pytest.mark.parametrize("selection", [(), ("scpi_psu", "--meta"), ("missing-bundle",)])
 def test_skill_install_rejects_invalid_selection(
     tmp_path: Path, selection: tuple[str, ...],
 ) -> None:
@@ -133,7 +132,6 @@ def _envelope(result: dict[str, Any], code: ExitCode = ExitCode.OK) -> dict[str,
     return envelope
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Requires a POSIX pseudoterminal for plan approval.")
 def test_mcp_stdio_with_authenticated_daemon_and_human_approval(tmp_path: Path) -> None:
     with _real_daemon(tmp_path, "--confirm-mode", "token") as base, subprocess.Popen(
         [_entrypoint("cli-device"), "--json", "--confirm", *base[4:], "mcp", "serve", *base[:4]],
@@ -177,52 +175,52 @@ def test_mcp_stdio_with_authenticated_daemon_and_human_approval(tmp_path: Path) 
             listed = request("tools/list")["result"]["tools"]
             tools = {tool["name"]: tool for tool in listed}
             assert len(tools) == len(listed)
-            assert {"sys_detect", "motion_home_all", "sys_abort"} <= tools.keys()
+            assert {"sys_detect", "instrument_enable_output", "sys_abort"} <= tools.keys()
             assert all(not name.startswith("expert_") for name in tools)
             assert all(not tool["description"].startswith("[R4_EXPERT]") for tool in listed)
             assert all("confirm" not in tool["inputSchema"]["properties"] for tool in listed)
-            assert tools["motion_move_to"]["inputSchema"]["required"] == ["x", "y", "z"]
-            props = tools["motion_move_to"]["inputSchema"]["properties"]
-            assert props["x"] == {
-                "type": "number", "description": "Target X coordinate in mm.",
-                "minimum": 0.0, "maximum": 300.0,
+            assert tools["instrument_set_voltage"]["inputSchema"]["required"] == ["voltage_v"]
+            props = tools["instrument_set_voltage"]["inputSchema"]["properties"]
+            assert props["voltage_v"] == {
+                "type": "number", "description": "", "minimum": 0.0, "maximum": 30.0,
             }
             assert props["dry_run"] == {"type": "boolean", "default": False}
             assert props["plan_id"] == {"type": "string"}
 
             detected = _envelope(call("sys_detect"))
             assert detected["confirm_mode"] == "token"
-            blocked = _envelope(call("motion_home_all"), ExitCode.CONFIRM_REQUIRED)
+            blocked = _envelope(call("instrument_enable_output"), ExitCode.CONFIRM_REQUIRED)
             assert blocked["error"]["code"] == ErrorCode.E_CONFIRM_REQUIRED
             assert blocked["state"] == detected["state"]
-            assert _agent(*base, "sys", "status")["state"]["homed"] == []
-            preview = _envelope(call("motion_home_all", dry_run=True))
+            assert _agent(*base, "sys", "status")["state"]["properties"]["output_enabled"] is False
+            preview = _envelope(call("instrument_enable_output", dry_run=True))
             assert preview["mode"] == "dry_run"
             assert preview["state"] == detected["state"]
             plan_id = preview["data"]["plan"]["plan_id"]
             assert isinstance(plan_id, str) and plan_id
             unapproved = _envelope(
-                call("motion_home_all", plan_id=plan_id), ExitCode.CONFIRM_REQUIRED,
+                call("instrument_enable_output", plan_id=plan_id), ExitCode.CONFIRM_REQUIRED,
             )
             assert unapproved["error"]["code"] == ErrorCode.E_CONFIRM_REQUIRED
-            forged = request("tools/call", name="motion_home_all", arguments={"confirm": True})
+            forged = request(
+                "tools/call", name="instrument_enable_output", arguments={"confirm": True},
+            )
             assert forged["error"]["code"] == -32602
             _human(*base, "approve", plan_id)
-            homed = _envelope(call("motion_home_all", plan_id=plan_id))
-            assert {"X", "Y", "Z"} <= set(homed["state"]["homed"])
-            assert _agent(*base, "sys", "status")["state"] == homed["state"]
+            enabled = _envelope(call("instrument_enable_output", plan_id=plan_id))
+            assert enabled["state"]["properties"]["output_enabled"] is True
+            assert _agent(*base, "sys", "status")["state"] == enabled["state"]
 
-            preview = _envelope(call("motion_move_safe", x=10, y=20, dry_run=True))
+            preview = _envelope(call("instrument_set_voltage", voltage_v=12, dry_run=True))
             assert preview["data"]["plan"]["requires_confirm_when_live"] is False
-            assert preview["state"] == homed["state"]
-            moved = _envelope(call("motion_move_safe", x=10, y=20))
-            assert moved["state"]["pos"]["X"] == 10
-            assert moved["state"]["pos"]["Y"] == 20
+            assert preview["state"] == enabled["state"]
+            configured = _envelope(call("instrument_set_voltage", voltage_v=12))
+            assert configured["state"]["properties"]["voltage_v"] == 12.0
 
-            denied = _envelope(call("motion_move_to", x=9999, y=0, z=0), ExitCode.SAFETY_DENIED)
+            denied = _envelope(call("instrument_set_voltage", voltage_v=31), ExitCode.SAFETY_DENIED)
             assert denied["error"]["code"] == ErrorCode.E_OUT_OF_BOUNDS
-            assert denied["state"] == moved["state"]
-            for name in ("expert_gcode", "not_a_tool"):
+            assert denied["state"] == configured["state"]
+            for name in ("expert_send_raw_scpi", "not_a_tool"):
                 assert request("tools/call", name=name)["error"]["code"] == -32602
             assert request("tools/call", name="sys_detect", arguments=[])["error"]["code"] == -32602
             assert request("missing/method")["error"]["code"] == -32601
@@ -252,7 +250,7 @@ def _mcp_once(message: dict[str, Any], *options: str) -> subprocess.CompletedPro
 
 
 def test_mcp_reuses_saved_defaults_and_managed_daemon(isolated_cli_config: Path) -> None:
-    _agent("use", "jubilee", "--target", TARGET)
+    _agent("use", "scpi_psu", "--target", TARGET)
     request = _rpc("tools/call", 1, name="sys_detect")
     started = _mcp_once(request)
     assert started.returncode == 0, started.stderr
@@ -270,8 +268,8 @@ def test_mcp_filters_expert_group_and_risk_using_selected_bundle(tmp_path: Path)
     catalog_path = tmp_path / "catalog.yaml"
     catalog = yaml.safe_load((BUNDLE / "catalog.yaml").read_text(encoding="utf-8"))
     services = {service["name"]: service for service in catalog["services"]}
-    services["expert.gcode"].update(risk_class="R0_READ", expert_only=False)
-    services["motion.home_all"].update(risk_class="R4_EXPERT", expert_only=False)
+    services["expert.send_raw_scpi"].update(risk_class="R0_READ", expert_only=False)
+    services["instrument.enable_output"].update(risk_class="R4_EXPERT", expert_only=False)
     catalog_path.write_text(yaml.safe_dump(catalog), encoding="utf-8")
 
     options = ("--bundle", str(tmp_path), "--target", TARGET)
@@ -279,7 +277,7 @@ def test_mcp_filters_expert_group_and_risk_using_selected_bundle(tmp_path: Path)
     listed = _mcp_once(request, *options)
     assert listed.returncode == 0, listed.stderr
     names = {tool["name"] for tool in json.loads(listed.stdout)["result"]["tools"]}
-    assert {"expert_gcode", "motion_home_all"}.isdisjoint(names)
+    assert {"expert_send_raw_scpi", "instrument_enable_output"}.isdisjoint(names)
     assert "sys_detect" in names
 
     catalog["services"].extend([

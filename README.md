@@ -16,7 +16,7 @@ Turn a device manual or Python host API into a YAML bundle, a safety-gated CLI, 
 **Status.** Offline, simulation, and loopback test paths are verified. End-to-end validation on physical hardware has yet to be completed. The devices under `tests/fixtures/` are synthetic offline fixtures.
 
 <p align="center">
-  <img src="docs/assets/demo-terminal.gif" alt="Recorded terminal session with the in-memory Jubilee target" width="92%" />
+  <img src="docs/assets/demo-terminal.gif" alt="Recorded terminal session with the in-memory OpenPSU-305 target" width="92%" />
 </p>
 
 ## Install
@@ -40,14 +40,14 @@ uv pip install -e '.[dev]'
 
 ## Quickstart
 
-From a checkout, use the Jubilee bundle with its offline `in_memory` target.
+Try the OpenPSU-305 example from a checkout with its offline `in_memory` target.
 
 ```bash
-cli-device use ./bundles/jubilee --target in_memory
+cli-device use ./bundles/scpi_psu --target in_memory
 cli-device up
 cli-device sys detect
-cli-device --dry-run motion home-all
-cli-device --confirm motion home-all
+cli-device instrument set-voltage --voltage-v 12.0
+cli-device --dry-run instrument enable-output
 cli-device sys status
 cli-device down
 ```
@@ -68,7 +68,7 @@ For repeated actions, a human can use `cli-device lease grant` with a target, a 
 
 `cli-device bundle draft` reads manuals and parses Python host APIs without executing vendor code. Review the resulting `device.yaml` and `catalog.yaml`, then run `cli-device bundle build <bundle>` to validate them and generate `SKILL.md`, `HOOKUP.md`, and `cli_schema.json`.
 
-The config-driven `scpi_generic`, `http_json`, and `moonraker_http` adapters use YAML for supported devices, with zero per-device Python. Choose an adapter and set target-level `adapter_options` in `device.yaml`. Define each service's protocol mapping in the catalog's `protocol` block. The synthetic SCPI supply shows both files. See the [SCPI fixture bundle](tests/fixtures/scpi_psu/bundle/) and [all six adapters](adapters/README.md).
+The config-driven `scpi_generic`, `http_json`, and `moonraker_http` adapters use YAML for supported devices, with zero per-device Python. Choose an adapter and set target-level `adapter_options` in `device.yaml`. Define each service's protocol mapping in the catalog's `protocol` block. The synthetic SCPI supply shows both files. See the [OpenPSU-305 example bundle](bundles/scpi_psu/) and [adapter guide](adapters/README.md).
 
 <p align="center">
   <img src="docs/assets/architecture.png" alt="Build-time and runtime architecture" width="100%" />
@@ -89,8 +89,8 @@ The daemon runs each action through the shared safety kernel. The kernel validat
 | `compiler/` | Bundle drafting, validation, and artifact generation |
 | `safety_kernel/` | Risk gates, approval checks, completion, and fail-safe policies |
 | `daemon/`, `cli/` | IPC, adapter discovery, and user and agent commands |
-| `adapters/` | Six built-in protocol and simulation plugins |
-| `bundles/jubilee/`, `docs/generated/jubilee/` | Jubilee example bundle and its generated files |
+| `adapters/` | Three built-in protocol plugins |
+| `bundles/scpi_psu/`, `docs/generated/scpi_psu/` | OpenPSU-305 example bundle and its generated files |
 | `skills/` | Agent onboarding skill |
 | `tests/` | Runtime, adapter, and architecture tests plus synthetic fixtures |
 | `docs/assets/` | Banner, architecture diagram, and recorded offline demo |
@@ -103,7 +103,5 @@ Run from the checkout with the development environment active.
 pytest -v
 mypy
 ruff check
-cli-device bundle build jubilee --check
+cli-device bundle build scpi_psu --check
 ```
-
-External simulator tests require a local checkout configured via `CLI_ANY_DEVICE_AUTODNA_ROOT`. See the [adapter constraints](docs/adapter-constraints.md) for simulator dependencies.

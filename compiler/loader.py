@@ -14,23 +14,22 @@ from core_types import (
     CatalogSpec,
     DeviceBundle,
     DeviceSpec,
-    ForbiddenZone,
     HookupSection,
     HookupSpec,
     NumericLimit,
     RiskClass,
     ServiceSpec,
     TargetProfile,
-    ToolSlotSpec,
 )
 
 VALID_ARG_TYPES = frozenset({"string", "float", "int", "bool"})
 SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
-FORBIDDEN_SECRET_PATTERNS = (
-    re.compile(r"password\s*=\s*reprap", re.IGNORECASE),
-    re.compile(r"password\s*:\s*[\"']?reprap[\"']?", re.IGNORECASE),
-    re.compile(r"http_password\s*:\s*[\"']?[^\s\"']+[\"']?", re.IGNORECASE),
+SECRET_ASSIGNMENT_RE = re.compile(
+    r"""\b(?:http_password|password|api_key|bearer_token)\b['"]?[ \t]*[:=][ \t]*"""
+    r"""(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|\$\{[^}\r\n]+\}|[^\s#,}\]]+)""",
+    re.IGNORECASE,
 )
+ENV_REFERENCE_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 class BundleValidationError(ValueError):
@@ -55,8 +54,9 @@ def _load_yaml_mapping(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise BundleValidationError(f"Missing required bundle file: {path}")
     raw_text = path.read_text(encoding="utf-8")
-    for pattern in FORBIDDEN_SECRET_PATTERNS:
-        if pattern.search(raw_text):
+    for match in SECRET_ASSIGNMENT_RE.finditer(raw_text):
+        value = match["value"].strip("'\"")
+        if value and not ENV_REFERENCE_RE.fullmatch(value):
             raise BundleValidationError(
                 f"Hardcoded secret/default password detected in {path.name}; "
                 "supply credentials via environment variables or local config only."
@@ -121,34 +121,6 @@ def _parse_device_spec(raw: dict[str, Any]) -> DeviceSpec:
 
     default_safe_z_raw = raw.get("default_safe_z_mm")
     default_safe_z_mm = float(default_safe_z_raw) if default_safe_z_raw is not None else None
-    min_safe_z_margin_mm = float(raw.get("min_safe_z_margin_mm", 0.0))
-
-    forbidden_zones = tuple(
-        ForbiddenZone(
-            name=str(z["name"]),
-            x_min=float(z["x_min"]),
-            x_max=float(z["x_max"]),
-            y_min=float(z["y_min"]),
-            y_max=float(z["y_max"]),
-            z_min=float(z["z_min"]),
-            z_max=float(z["z_max"]),
-            reason=str(z.get("reason", "")),
-        )
-        for z in list(raw.get("forbidden_zones") or [])
-    )
-
-    tools: dict[int, ToolSlotSpec] = {}
-    for t in list(raw.get("tools") or []):
-        tid = int(t["tool_id"])
-        tools[tid] = ToolSlotSpec(
-            tool_id=tid,
-            name=str(t["name"]),
-            park_x_mm=float(t["park_x_mm"]),
-            park_y_mm=float(t["park_y_mm"]),
-            park_z_mm=float(t["park_z_mm"]),
-            length_mm=float(t["length_mm"]),
-            verified=bool(t.get("verified", False)),
-        )
 
     hookup_raw = raw.get("hookup")
     if not isinstance(hookup_raw, dict):
@@ -216,9 +188,6 @@ def _parse_device_spec(raw: dict[str, Any]) -> DeviceSpec:
         axes=axes,
         safety_limits=safety_limits,
         default_safe_z_mm=default_safe_z_mm,
-        min_safe_z_margin_mm=min_safe_z_margin_mm,
-        forbidden_zones=forbidden_zones,
-        tools=tools,
         hookup=hookup,
         targets=targets,
         source_inputs=source_inputs,

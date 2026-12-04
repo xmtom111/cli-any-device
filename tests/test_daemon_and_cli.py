@@ -1,4 +1,4 @@
-"""End-to-end closed-loop tests: daemon (IPC) + schema-driven CLI for Jubilee and OpenRadio."""
+"""End-to-end closed-loop tests: daemon (IPC) + schema-driven CLI for OpenPSU-305 and OpenRadio."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from daemon.registry import AdapterRegistry
 from daemon.service import DeviceDaemon
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-JUBILEE_BUNDLE_DIR = REPO_ROOT / "bundles" / "jubilee"
+SCPI_BUNDLE_DIR = REPO_ROOT / "bundles" / "scpi_psu"
 RADIO_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "open_radio"
 
 
@@ -34,9 +34,9 @@ def _run_cli(args: list[str]) -> tuple[int, dict[str, object]]:
     return result.exit_code, payload
 
 
-def test_daemon_ipc_and_cli_closed_loop_jubilee_workflow(tmp_path: Path) -> None:
-    socket_path = tmp_path / "jubilee.sock"
-    bundle = load_bundle(JUBILEE_BUNDLE_DIR)
+def test_daemon_ipc_and_cli_closed_loop_scpi_psu_workflow(tmp_path: Path) -> None:
+    socket_path = tmp_path / "scpi_psu.sock"
+    bundle = load_bundle(SCPI_BUNDLE_DIR)
     daemon = DeviceDaemon(bundle=bundle)
     server = DaemonIPCServer(socket_path=socket_path, daemon=daemon)
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -44,7 +44,7 @@ def test_daemon_ipc_and_cli_closed_loop_jubilee_workflow(tmp_path: Path) -> None
 
     base = [
         "--bundle",
-        str(JUBILEE_BUNDLE_DIR),
+        str(SCPI_BUNDLE_DIR),
         "--target",
         "in_memory",
         "--socket",
@@ -59,45 +59,24 @@ def test_daemon_ipc_and_cli_closed_loop_jubilee_workflow(tmp_path: Path) -> None
         code, payload = _run_cli([*base, "sys", "preflight"])
         assert code == ExitCode.OK
 
-        # Dry-run home-all -> exit 0, zero motion
-        code, payload = _run_cli([*base, "--dry-run", "motion", "home-all"])
+        code, configured = _run_cli([*base, "instrument", "set-voltage", "--voltage-v", "12"])
         assert code == ExitCode.OK
-        assert payload["mode"] == "dry_run"
+        assert configured["state"]["properties"]["voltage_v"] == 12.0
 
-        # Missing confirm -> exit 4
-        code, payload = _run_cli([*base, "motion", "home-all"])
-        assert code == ExitCode.CONFIRM_REQUIRED
-
-        # Confirmed home-all -> exit 0
-        code, payload = _run_cli([*base, "--confirm", "motion", "home-all"])
+        enable = ["instrument", "enable-output"]
+        code, preview = _run_cli([*base, "--dry-run", *enable])
         assert code == ExitCode.OK
+        assert preview["mode"] == "dry_run"
+        assert preview["data"]["plan"]["requires_confirm_when_live"]
+        assert preview["state"] == configured["state"]
 
-        # Load deck & labware -> pickup -> move-well -> park
-        assert _run_cli([*base, "deck", "load-deck", "--spec", "jubilee_deck.json"])[0] == 0
-        assert (
-            _run_cli(
-                [
-                    *base,
-                    "deck",
-                    "load-labware",
-                    "--slot",
-                    "1",
-                    "--spec",
-                    "corning_96_wellplate.json",
-                ]
-            )[0]
-            == 0
-        )
-        assert _run_cli([*base, "--confirm", "tool", "pickup", "--tool-id", "0"])[0] == 0
-
-        code, payload = _run_cli(
-            [*base, "motion", "move-well", "--slot", "1", "--well", "A1", "--dz", "5"]
-        )
+        assert _run_cli([*base, *enable])[0] == ExitCode.CONFIRM_REQUIRED
+        code, enabled = _run_cli([*base, "--confirm", *enable])
         assert code == ExitCode.OK
-        assert payload["ok"] is True
-
-        code, payload = _run_cli([*base, "--confirm", "tool", "park"])
+        assert enabled["state"]["properties"]["output_enabled"] is True
+        code, disabled = _run_cli([*base, "instrument", "disable-output"])
         assert code == ExitCode.OK
+        assert disabled["state"]["properties"]["output_enabled"] is False
     finally:
         server.shutdown()
         server.server_close()
@@ -119,7 +98,7 @@ def test_concurrent_ipc_abort_unblocks_deadlocked_action(tmp_path: Path) -> None
         "in_memory",
         lambda cfg: AdapterPair(target=cfg.target, supervisor=fake, driver=fake),
     )
-    bundle = load_bundle(JUBILEE_BUNDLE_DIR)
+    bundle = load_bundle(SCPI_BUNDLE_DIR)
     daemon = DeviceDaemon(bundle=bundle, registry=registry)
     server = DaemonIPCServer(socket_path=socket_path, daemon=daemon)
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -127,25 +106,28 @@ def test_concurrent_ipc_abort_unblocks_deadlocked_action(tmp_path: Path) -> None
 
     base = [
         "--bundle",
-        str(JUBILEE_BUNDLE_DIR),
+        str(SCPI_BUNDLE_DIR),
         "--target",
         "in_memory",
         "--socket",
         str(socket_path),
         "--json",
     ]
-    motion_proc: subprocess.Popen[str] | None = None
+    action_proc: subprocess.Popen[str] | None = None
     try:
         assert _run_cli([*base, "sys", "detect"])[0] == 0
 
         # Real two-process CLI invocation avoids Click CliRunner global stdout contention.
-        motion_proc = subprocess.Popen(
-            [sys.executable, "-m", "cli.main", *base, "--confirm", "motion", "home-all"],
+        action_proc = subprocess.Popen(
+            [
+                sys.executable, "-m", "cli.main", *base,
+                "instrument", "set-voltage", "--voltage-v", "12",
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
-        assert action_started.wait(timeout=5.0), "home-all process did not enter ActionDriver"
+        assert action_started.wait(timeout=5.0), "set-voltage process did not enter ActionDriver"
 
         abort_proc = subprocess.run(
             [sys.executable, "-m", "cli.main", *base, "sys", "abort"],
@@ -159,14 +141,14 @@ def test_concurrent_ipc_abort_unblocks_deadlocked_action(tmp_path: Path) -> None
         assert abort_payload["ok"] is True
         assert abort_payload["state"]["estop_latched"] is True
 
-        motion_out, motion_err = motion_proc.communicate(timeout=5.0)
-        assert motion_proc.returncode == ExitCode.EXECUTION_ERROR, motion_out + motion_err
-        motion_payload = json.loads(motion_out)
-        assert motion_payload["ok"] is False
+        action_out, action_err = action_proc.communicate(timeout=5.0)
+        assert action_proc.returncode == ExitCode.EXECUTION_ERROR, action_out + action_err
+        action_payload = json.loads(action_out)
+        assert action_payload["ok"] is False
     finally:
-        if motion_proc is not None and motion_proc.poll() is None:
-            motion_proc.kill()
-            motion_proc.communicate(timeout=5.0)
+        if action_proc is not None and action_proc.poll() is None:
+            action_proc.kill()
+            action_proc.communicate(timeout=5.0)
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=2.0)
@@ -208,7 +190,9 @@ def test_generic_toolchain_end_to_end_on_open_radio(tmp_path: Path) -> None:
     )
     assert draft_res.exit_code == 0
 
-    # 2. Build artifacts + verify --check via CLI
+    # 2. Validate, build, and verify generated artifacts via CLI
+    validated = runner.invoke(app, ["bundle", "validate", str(bundle_dir)], catch_exceptions=False)
+    assert validated.exit_code == ExitCode.OK
     build_res = runner.invoke(
         app,
         ["bundle", "build", str(bundle_dir), "--output-dir", str(gen_dir)],
@@ -231,7 +215,6 @@ def test_generic_toolchain_end_to_end_on_open_radio(tmp_path: Path) -> None:
             target=cfg.target,
             endpoint=cfg.endpoint or "serial:///dev/ttyUSB0",
             capabilities=bundle.device.targets["in_memory"].capabilities,
-            initial_safe_z_mm=None,
         )
         return AdapterPair(target=cfg.target, supervisor=fake, driver=fake)
 
@@ -292,12 +275,12 @@ def test_help_surfaces_exact_product_slogan() -> None:
     assert "Traceback" not in bad_daemon.output
 
     # Active --bundle separates Device Commands from Toolkit Commands
-    jubilee_help = runner.invoke(
-        build_cli_app(), ["--bundle", "jubilee", "--help"], catch_exceptions=False
+    psu_help = runner.invoke(
+        build_cli_app(), ["--bundle", "scpi_psu", "--help"], catch_exceptions=False
     )
-    assert jubilee_help.exit_code == 0
-    assert "Device Commands (jubilee):" in jubilee_help.output
-    assert "Toolkit Commands:" in jubilee_help.output
+    assert psu_help.exit_code == 0
+    assert "Device Commands (scpi_psu):" in psu_help.output
+    assert "Toolkit Commands:" in psu_help.output
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
@@ -312,7 +295,7 @@ def test_cli_device_d_exits_cleanly_and_unlinks_socket_on_signal(
             "-m",
             "daemon.main",
             "--bundle",
-            str(JUBILEE_BUNDLE_DIR),
+            str(SCPI_BUNDLE_DIR),
             "--socket",
             str(socket_path),
         ],

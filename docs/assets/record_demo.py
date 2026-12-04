@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
-"""Record a 100% real terminal demo GIF from live cli-device / cli-device-d executions.
-
-Runs actual commands against this repository's `.venv/bin/cli-device` and
-`.venv/bin/cli-device-d`, stores the raw captured output in `demo-transcript.json`,
-renders crisp dark-terminal frames with Pillow, and encodes an optimized looping GIF
-with ffmpeg. Zero outputs are mocked or hand-edited.
-"""
+"""Capture CLI output from the offline SCPI bundle and render a terminal GIF."""
 
 from __future__ import annotations
 
 import json
 import os
 import shutil
-import signal
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +17,6 @@ ASSETS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ASSETS_DIR.parent.parent
 VENV_BIN = REPO_ROOT / ".venv" / "bin"
 CLI_BIN = str(VENV_BIN / "cli-device")
-DAEMON_BIN = str(VENV_BIN / "cli-device-d")
 
 FONT_MONO_REG = "/usr/share/fonts/truetype/sand-box/google/DM Mono/DMMono-Regular.ttf"
 FONT_MONO_MED = "/usr/share/fonts/truetype/sand-box/google/DM Mono/DMMono-Medium.ttf"
@@ -54,102 +45,44 @@ FG_CYAN = (103, 232, 249)
 
 
 def _capture_real_session() -> list[dict[str, Any]]:
-    """Run real cli-device-d + cli-device commands and return raw captured steps."""
+    commands = [
+        (("--help",), 2.4, True),
+        (("--bundle", "scpi_psu", "--help"), 2.4, True),
+        (("use", "scpi_psu", "--target", "in_memory"), 1.4, True),
+        (("sys", "detect"), 1.8, False),
+        (("instrument", "set-voltage", "--voltage-v", "12.0"), 2.4, True),
+        (("--dry-run", "instrument", "enable-output"), 2.8, False),
+        (("--dry-run", "sys", "abort"), 2.8, True),
+    ]
     steps: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="cli-device-demo-") as td:
-        sock = Path(td) / "demo.sock"
-        display_sock = "/tmp/cli-device.sock"
+    with tempfile.TemporaryDirectory(prefix="cli-device-demo-") as config_dir:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("CLI_DEVICE_")}
+        env.update(CLI_DEVICE_CONFIG_DIR=config_dir, COLUMNS="88")
 
-        daemon = subprocess.Popen(
-            [DAEMON_BIN, "--bundle", "jubilee", "--socket", str(sock)],
-            cwd=REPO_ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [CLI_BIN, *args], cwd=REPO_ROOT, env=env, capture_output=True,
+                text=True, timeout=10, check=False,
+            )
+
         try:
-            deadline = time.monotonic() + 5.0
-            while not sock.exists():
-                assert time.monotonic() < deadline, "cli-device-d socket did not appear"
-                time.sleep(0.03)
-
-            env = {**os.environ, "COLUMNS": "88"}
-            display_base = f"cli-device --bundle jubilee --target in_memory --socket {display_sock}"
-            cli_base = [
-                CLI_BIN, "--bundle", "jubilee", "--target", "in_memory", "--socket", str(sock)
-            ]
-            commands: list[tuple[str, list[str], float, bool]] = [
-                (
-                    "cli-device --help",
-                    [CLI_BIN, "--help"],
-                    2.4,
-                    True,
-                ),
-                (
-                    "cli-device --bundle jubilee --help",
-                    [CLI_BIN, "--bundle", "jubilee", "--help"],
-                    2.4,
-                    True,
-                ),
-                (
-                    f"{display_base} sys detect",
-                    [*cli_base, "sys", "detect"],
-                    1.8,
-                    True,
-                ),
-                (
-                    f"{display_base} --dry-run motion home-all",
-                    [*cli_base, "--dry-run", "motion", "home-all"],
-                    2.4,
-                    False,
-                ),
-                (
-                    f"{display_base} motion home-all",
-                    [*cli_base, "motion", "home-all"],
-                    2.2,
-                    False,
-                ),
-                (
-                    f"{display_base} --confirm motion home-all",
-                    [*cli_base, "--confirm", "motion", "home-all"],
-                    2.2,
-                    False,
-                ),
-                (
-                    f"{display_base} --dry-run sys abort",
-                    [*cli_base, "--dry-run", "sys", "abort"],
-                    2.8,
-                    False,
-                ),
-            ]
-
-            for display_cmd, argv, hold_s, clear_before in commands:
-                res = subprocess.run(
-                    argv,
-                    cwd=REPO_ROOT,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                out = (res.stdout + res.stderr).replace(str(sock), display_sock).rstrip("\n")
-                steps.append(
-                    {
-                        "command": display_cmd,
-                        "exit_code": res.returncode,
-                        "output": out,
-                        "hold_s": hold_s,
-                        "clear_before": clear_before,
-                    }
-                )
+            for args, hold_s, clear_before in commands:
+                result = run(*args)
+                command = " ".join(("cli-device", *args))
+                output = (result.stdout + result.stderr).rstrip("\n")
+                if result.returncode:
+                    raise RuntimeError(f"{command} exited {result.returncode}\n{output}")
+                steps.append({
+                    "command": command,
+                    "exit_code": result.returncode,
+                    "output": output,
+                    "hold_s": hold_s,
+                    "clear_before": clear_before,
+                })
         finally:
-            daemon.send_signal(signal.SIGTERM)
-            daemon.wait(timeout=3.0)
-            if daemon.stdout:
-                daemon.stdout.close()
-            if daemon.stderr:
-                daemon.stderr.close()
+            if (Path(config_dir) / "daemon.json").is_file():
+                stopped = run("down")
+                stopped.check_returncode()
     return steps
 
 
@@ -262,8 +195,11 @@ def _build_gif(steps: list[dict[str, Any]], out_gif: Path) -> None:
             screen.append((f"$ {cmd}", FG_CMD))
             emit(_render_frame(screen, font_reg=font_reg, font_med=font_med, cursor_on=False), 3)
 
-            for raw_line in _wrap_text(str(step["output"]), max_chars=88):
-                screen.append(_classify_line(raw_line))
+            output = [_classify_line(line) for line in _wrap_text(str(step["output"]))]
+            if len(output) >= MAX_LINES:
+                first_view = [*screen, *output[:MAX_LINES - 1]]
+                emit(_render_frame(first_view, font_reg=font_reg, font_med=font_med), 18)
+            screen.extend(output)
             emit(
                 _render_frame(screen, font_reg=font_reg, font_med=font_med, cursor_on=False),
                 round(float(step["hold_s"]) * fps),

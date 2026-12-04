@@ -64,8 +64,16 @@ def _coerce_arg(spec: ArgSpec, raw: Any) -> Any:
                 f"Argument '{spec.name}' expects {spec.arg_type}, not bool.",
             )
         try:
-            return int(raw) if spec.arg_type == "int" else float(raw)
-        except (TypeError, ValueError) as exc:
+            if spec.arg_type == "int":
+                value = int(raw)
+                if isinstance(raw, float) and value != raw:
+                    raise ValueError
+                return value
+            number = float(raw)
+            if not math.isfinite(number):
+                raise ValueError
+            return number
+        except (TypeError, ValueError, OverflowError) as exc:
             raise GateRejection(
                 ErrorCode.E_INVALID_ARGS,
                 ExitCode.INVALID_USAGE,
@@ -98,7 +106,8 @@ def validate_and_coerce_args(
 
     coerced: dict[str, Any] = {}
     for arg_spec in service.args:
-        if arg_spec.name not in raw_args or raw_args[arg_spec.name] is None:
+        raw = raw_args.get(arg_spec.name)
+        if raw is None:
             if arg_spec.required:
                 raise GateRejection(
                     ErrorCode.E_INVALID_ARGS,
@@ -106,11 +115,11 @@ def validate_and_coerce_args(
                     "arg_validation",
                     f"Missing required argument '{arg_spec.name}' for '{service.name}'.",
                 )
-            if arg_spec.default is not None:
-                coerced[arg_spec.name] = arg_spec.default
-            continue
+            raw = arg_spec.default
+            if raw is None:
+                continue
 
-        val = _coerce_arg(arg_spec, raw_args[arg_spec.name])
+        val = _coerce_arg(arg_spec, raw)
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             if arg_spec.min_value is not None and val < arg_spec.min_value:
                 raise GateRejection(

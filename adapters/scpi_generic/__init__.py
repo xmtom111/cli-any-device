@@ -135,8 +135,7 @@ class ScpiAdapter(ConfiguredAdapter):
         name = request.protocol.get("property")
         if parser not in _PARSERS or (name is not None and not isinstance(name, str)):
             raise invalid_protocol("Invalid SCPI parse or property option.", step)
-        # For a write, a matching argument is the submitted value. Otherwise record the frame.
-        value = request.args.get(name, frame)
+        value = request.protocol.get("value", request.args.get(name, frame))
         if query is None and parser != "string":
             try:
                 value = _parse(str(value), parser)

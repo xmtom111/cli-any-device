@@ -6,13 +6,11 @@ from core_types.bundle import (
     CatalogSpec,
     DeviceBundle,
     DeviceSpec,
-    ForbiddenZone,
     HookupSection,
     HookupSpec,
     NumericLimit,
     ServiceSpec,
     TargetProfile,
-    ToolSlotSpec,
 )
 from core_types.envelope import CommandEnvelope, ExecutionMode
 from core_types.errors import (
@@ -29,12 +27,9 @@ from core_types.risk import ConfirmMode, RiskClass
 from core_types.state import (
     ApiDialect,
     CanonicalMachineState,
-    DeckState,
     Identity,
-    LabwareState,
     MachineLifecycle,
     Position,
-    ToolPresence,
 )
 
 __all__ = [
@@ -48,26 +43,21 @@ __all__ = [
     "CliAnyDeviceError",
     "CommandEnvelope",
     "ConfirmMode",
-    "DeckState",
     "DeviceBundle",
     "DeviceSpec",
     "ErrorCode",
     "ErrorDetail",
     "ExecutionMode",
     "ExitCode",
-    "ForbiddenZone",
     "HardwareFaultError",
     "HookupSection",
     "HookupSpec",
     "Identity",
-    "LabwareState",
     "MachineLifecycle",
     "NumericLimit",
     "Position",
     "RiskClass",
     "ServiceSpec",
     "TargetProfile",
-    "ToolPresence",
-    "ToolSlotSpec",
     "UnsupportedCapabilityError",
 ]

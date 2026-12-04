@@ -8,14 +8,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 FORBIDDEN_VENDOR_IMPORTS = {
-    "science_jubilee",
-    "mujoco",
     "serial",
     "pyserial",
     "requests",
     "httpx",
     "urllib3",
-    "grbl_emulator",
 }
 
 ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
@@ -28,10 +25,12 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
 }
 
 FORBIDDEN_HARDCODED_TARGETS = {
-    "duet_real",
-    "mujoco_twin",
-    "grbl_sim",
-    "jubilee",
+    "scpi_psu",
+    "scpi_generic",
+    "http_json",
+    "moonraker_http",
+    "scpi_sim",
+    "hardware_real",
 }
 
 

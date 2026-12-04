@@ -33,9 +33,7 @@ from core_types import (
     UnsupportedCapabilityError,
 )
 from safety_kernel.confirm import ApprovalStore, SessionLease, canonical_args_hash
-from safety_kernel.domains import DomainExtension, PreconditionContext, register_domains
-from safety_kernel.domains.labware_deck import LABWARE_DECK
-from safety_kernel.domains.motion_3d import MOTION_3D
+from safety_kernel.domains import DomainExtension, PreconditionContext
 from safety_kernel.predicates import (
     GateRejection,
     PostconditionError,
@@ -45,7 +43,7 @@ from safety_kernel.predicates import (
     validate_and_coerce_args,
 )
 
-DEFAULT_DOMAINS = register_domains(MOTION_3D, LABWARE_DECK)
+DEFAULT_DOMAINS = DomainExtension()
 
 ESTOP_ALLOWED_SERVICES = frozenset(
     {

@@ -70,6 +70,10 @@ class DeviceDaemon:
                 endpoint=endpoint,
                 options={
                     "safe_z_mm": self._bundle.device.default_safe_z_mm,
+                    "axis_limits": {
+                        axis: (limit.min_mm, limit.max_mm)
+                        for axis, limit in self._bundle.device.axes.items()
+                    },
                     **profile.adapter_options,
                     "capabilities": sorted(profile.capabilities),
                     "is_real_hardware": profile.is_real_hardware,

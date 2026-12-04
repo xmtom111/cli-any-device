@@ -32,17 +32,18 @@ services:
     summary: Read temperature in degrees Celsius.
     risk_class: R0_READ
     args:
-      - {name: channel, type: int}
+      - {name: channel, type: int, min_value: 1, max_value: 4}
     preconditions: [detected, not_estop_latched]
     protocol:
       query: "MEAS:TEMP? CH{channel}"
       parse: float
+      simulated_value: 23.5
 
   - name: instrument.set_voltage
     summary: Set the supply voltage.
     risk_class: R1_CONFIG
     args:
-      - {name: voltage_v, type: float, unit: V}
+      - {name: voltage_v, type: float, unit: V, min_value: 0, max_value: 30}
     preconditions: [detected, not_estop_latched]
     postconditions: [prop_set:voltage_v]
     protocol:
@@ -59,3 +60,27 @@ services:
     fail_safe: disable_output
     protocol:
       command: OUTP ON
+      property: output_enabled
+      value: true
+
+  - name: instrument.disable_output
+    summary: Disable the supply output.
+    risk_class: R1_CONFIG
+    preconditions: [detected]
+    postconditions: [prop_eq:output_enabled=false]
+    protocol:
+      command: OUTP OFF
+      property: output_enabled
+      value: false
+
+  - name: expert.send_raw_scpi
+    summary: Send a raw SCPI command to the in-memory target.
+    risk_class: R4_EXPERT
+    expert_only: true
+    requires_confirm: true
+    requires_capabilities: [expert_raw]
+    preconditions: [detected, not_estop_latched]
+    args:
+      - {name: command, type: string}
+    protocol:
+      command: "{command}"
