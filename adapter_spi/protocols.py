@@ -1,8 +1,8 @@
 """Adapter Service Provider Interface (SPI): SupervisorChannel & ActionDriver.
 
 Import rule: adapter_spi may ONLY import core_types and Python stdlib.
-Adapters (adapters/duet_rrf, adapters/mujoco_twin, adapters/grbl_sim) implement
-these two protocols and register via the ``cli_any_device.adapters`` entry point.
+Adapters implement these protocols and register via the ``cli_any_device.adapters``
+entry point group.
 """
 
 from __future__ import annotations
@@ -33,10 +33,8 @@ class ActionRequest:
 class ActionTelemetry:
     """Raw submission telemetry returned by ActionDriver.execute().
 
-    IMPORTANT: ``accepted=True`` ONLY indicates the command was accepted/queued
-    (e.g., HTTP 200 on Duet ``/rr_gcode``). Physical completion MUST be determined
-    by ``safety_kernel`` calling ``SupervisorChannel.await_settled()`` and verifying
-    service postconditions.
+    ``accepted=True`` acknowledges submission. The safety kernel calls
+    ``SupervisorChannel.await_settled()`` and verifies service postconditions.
     """
 
     service: str
@@ -101,19 +99,17 @@ class SupervisorChannel(Protocol):
         ...
 
     def poll_state(self) -> CanonicalMachineState:
-        """Poll current canonical machine state without emitting motion."""
+        """Read the current canonical state without changing the device."""
         ...
 
     def preflight(self) -> PreflightReport:
-        """Run read-only preflight checks (dialect, firmware, endstops, e-stop, tool state)."""
+        """Run read-only device readiness checks."""
         ...
 
     def await_settled(self, timeout_s: float) -> CanonicalMachineState:
-        """Block until queued motion has physically completed and machine is idle.
+        """Wait for the device to complete the action and become idle.
 
-        On real Duet/RRF hardware, this MUST append/verify ``M400`` and poll the
-        object model until ``state.status == 'idle'`` (NEVER treat ``/rr_gcode``
-        HTTP 200 as settled).
+        Use the device's completion mechanism to distinguish completion from submission.
         Raises ``AdapterTimeoutError`` on timeout or ``HardwareFaultError`` on fault/halt.
         """
         ...
@@ -122,17 +118,15 @@ class SupervisorChannel(Protocol):
         """Lock-free, out-of-band emergency stop.
 
         MUST NOT acquire or wait on ActionDriver's mutex.
-        Real Duet/RRF: send ``M112`` over an independent HTTP session/thread.
-        GRBL sim: send realtime abort byte (``!`` / ``0x18``).
-        MuJoCo twin: halt trajectory immediately.
+        Use an independent control channel to stop the device.
         Compliance target: complete within 100 ms even under ActionDriver deadlock.
         """
         ...
 
     def reset_estop(self) -> CanonicalMachineState:
-        """Explicitly clear a latched e-stop after human inspection (e.g. ``M999``).
+        """Explicitly clear a latched e-stop after human inspection.
 
-        MUST invalidate homed flags so the machine must re-home before moving.
+        Invalidate any readiness or homing checks that must be repeated after a stop.
         """
         ...
 
@@ -148,9 +142,7 @@ class ActionDriver(Protocol):
     def execute(self, request: ActionRequest) -> ActionTelemetry:
         """Dispatch a validated action and return raw submission telemetry.
 
-        MUST raise ``UnsupportedCapabilityError`` immediately if the service requires
-        an unsupported capability (e.g. ``grbl_sim`` MUST reject ``tool.pickup`` and
-        MUST NOT fabricate tool state).
+        Raise ``UnsupportedCapabilityError`` if the adapter cannot execute the action.
         """
         ...
 

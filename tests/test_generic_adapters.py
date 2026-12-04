@@ -8,7 +8,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import BaseServer, StreamRequestHandler, ThreadingTCPServer
@@ -20,10 +20,10 @@ import pytest
 
 from adapter_spi import ABORT_LATENCY_SLA_MS
 from compiler import load_bundle, validate_bundle
-from core_types import ApiDialect, CommandEnvelope, DeviceBundle, ErrorCode, ExitCode
-from daemon import AdapterRegistry, DeviceDaemon
+from core_types import ApiDialect, CommandEnvelope, ConfirmMode, DeviceBundle, ErrorCode, ExitCode
+from daemon import DeviceDaemon
 
-SCPI_BUNDLE = Path(__file__).parent / "fixtures" / "scpi_psu" / "bundle"
+SCPI_BUNDLE = Path(__file__).resolve().parents[1] / "bundles" / "scpi_psu"
 SYSTEM_SERVICES = """
   - name: sys.detect
     risk_class: R0_READ
@@ -135,20 +135,26 @@ class ScpiPSU(ThreadingTCPServer):
         return None
 
 
-def test_scpi_daemon_barrier_and_abort() -> None:
+@pytest.mark.parametrize("confirm_mode", [ConfirmMode.TTY, ConfirmMode.TOKEN])
+def test_scpi_real_target_executes_ordinary_commands_with_barrier_and_abort(
+    confirm_mode: ConfirmMode,
+) -> None:
     bundle = load_bundle(SCPI_BUNDLE)
+    bundle = replace(bundle, device=replace(bundle.device, review_status="draft"))
     validate_bundle(bundle)
     psu = ScpiPSU()
-    target = "scpi_sim"
+    target = "hardware_real"
     with running(psu), closing(
-        DeviceDaemon(bundle=bundle, endpoint_overrides={target: psu.endpoint})
+        DeviceDaemon(
+            bundle=bundle, endpoint_overrides={target: psu.endpoint}, confirm_mode=confirm_mode,
+        )
     ) as daemon, ThreadPoolExecutor(max_workers=1) as pool:
         detected = daemon.dispatch(target=target, service="sys.detect")
         assert detected.ok
         assert detected.data["identity"]["api_mode"] == ApiDialect.TCP_SCPI
         assert detected.data["identity"]["board"] == "OpenPSU-305"
         assert detected.data["identity"]["firmware"] == "2.3"
-        assert not detected.data["identity"]["is_real_hardware"]
+        assert detected.data["identity"]["is_real_hardware"]
         assert psu.commands[0][0] == "*IDN?"
         assert daemon.dispatch(target=target, service="sys.preflight").ok
 
@@ -164,6 +170,12 @@ def test_scpi_daemon_barrier_and_abort() -> None:
         assert rejected.exit_code == 3
         assert psu.commands == before
 
+        preview = daemon.dispatch(
+            target=target, service="instrument.set_voltage", args={"voltage_v": 12}, dry_run=True,
+        )
+        assert preview.ok and not preview.data["plan"]["requires_confirm_when_live"]
+        assert psu.voltage == 0
+
         psu.ready.clear()
         change = pool.submit(
             daemon.dispatch, target=target, service="instrument.set_voltage",
@@ -178,6 +190,10 @@ def test_scpi_daemon_barrier_and_abort() -> None:
         changed = change.result(2)
         assert changed.ok and changed.state["properties"]["voltage_v"] == 12.0
 
+        abort_preview = daemon.dispatch(target=target, service="sys.abort", dry_run=True)
+        assert abort_preview.ok and not abort_preview.data["plan"]["requires_confirm_when_live"]
+        assert not psu.stopped.is_set()
+
         slow_probe = pool.submit(
             daemon.dispatch, target=target, service="instrument.read_probe", args={"channel": 4},
         )
@@ -191,7 +207,19 @@ def test_scpi_daemon_barrier_and_abort() -> None:
         finally:
             psu.release_probe.set()
         error_is(slow_probe.result(2), ErrorCode.E_HARDWARE_FAULT, ExitCode.EXECUTION_ERROR)
-        assert daemon.dispatch(target=target, service="sys.reset_estop", confirm=True).ok
+        latched = daemon.dispatch(
+            target=target, service="instrument.set_voltage", args={"voltage_v": 5},
+        )
+        error_is(latched, ErrorCode.E_ESTOP_LATCHED, ExitCode.ESTOP_LATCHED)
+        assert psu.voltage == 12
+        reset = daemon.dispatch(target=target, service="sys.reset_estop", confirm=True)
+        error_is(reset, ErrorCode.E_CONFIRM_REQUIRED, ExitCode.CONFIRM_REQUIRED)
+        preview = daemon.dispatch(target=target, service="sys.reset_estop", dry_run=True)
+        assert preview.ok and preview.data["plan"]["requires_confirm_when_live"]
+        plan_id = preview.data["plan"]["plan_id"]
+        assert daemon.approve_plan(plan_id).ok
+        reset = daemon.dispatch(target=target, service="sys.reset_estop", plan_id=plan_id)
+        assert reset.ok and not reset.state["estop_latched"]
 
 
 def test_scpi_confirmation_and_fail_safe() -> None:
@@ -217,27 +245,6 @@ def test_scpi_confirmation_and_fail_safe() -> None:
         enable_ports = [port for command, port in psu.commands if command == "OUTP ON"]
         off_ports = [port for command, port in psu.commands if command == "OUTP OFF"]
         assert len(off_ports) == 1 and off_ports[0] not in enable_ports
-
-
-@pytest.mark.parametrize("allow_live", [False, True])
-def test_scpi_live_hardware_unlock(allow_live: bool) -> None:
-    psu = ScpiPSU()
-    target = "hardware_real"
-    with running(psu), closing(DeviceDaemon(
-        bundle=load_bundle(SCPI_BUNDLE),
-        endpoint_overrides={target: psu.endpoint},
-        allow_live_hardware=allow_live,
-    )) as daemon:
-        detected = daemon.dispatch(target=target, service="sys.detect")
-        assert detected.ok and detected.data["identity"]["is_real_hardware"]
-        result = daemon.dispatch(
-            target=target, service="instrument.set_voltage", args={"voltage_v": 5},
-        )
-        if allow_live:
-            assert result.ok and psu.voltage == 5
-        else:
-            error_is(result, ErrorCode.E_LIVE_LOCKED, ExitCode.SAFETY_DENIED)
-            assert all(not command.startswith("SOUR:VOLT ") for command, _ in psu.commands)
 
 
 @dataclass(frozen=True)
@@ -553,8 +560,8 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
     risk_class: R3_PHYSICAL_INIT
     requires_confirm: true
     preconditions: [detected, not_estop_latched]
-    postconditions: [homed_xyz]
-    fail_safe: abort_m112
+    postconditions: [flag:axes_homed]
+    fail_safe: adapter_abort
   - name: motion.move_safe
     risk_class: R2_MOTION
     args: &absolute_args
@@ -562,19 +569,19 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
       - {name: y, type: float}
       - {name: z, type: float}
       - {name: speed, type: float, required: false}
-    preconditions: [detected, not_estop_latched, homed_xyz, target_in_bounds]
+    preconditions: [detected, not_estop_latched, flag:axes_homed]
     postconditions: [idle]
-    fail_safe: retract_safe_z_or_halt
+    fail_safe: adapter_abort
   - name: motion.move_to
     risk_class: R2_MOTION
     args: *absolute_args
-    preconditions: [detected, not_estop_latched, homed_xyz, target_in_bounds]
+    preconditions: [detected, not_estop_latched, flag:axes_homed]
     postconditions: [idle]
   - name: motion.move_rel
     risk_class: R2_MOTION
     args:
       - {name: dx, type: float}
-    preconditions: [detected, not_estop_latched, homed_xyz, target_in_bounds]
+    preconditions: [detected, not_estop_latched, flag:axes_homed]
     postconditions: [idle]
   - name: motion.macro
     risk_class: R1_CONFIG
@@ -587,7 +594,7 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
     preconditions: [detected, not_estop_latched]
     timeout_s: 0.2
     protocol: {gcode: "RESPOND MSG=verify"}
-    fail_safe: retract_safe_z_or_halt
+    fail_safe: adapter_abort
 """)
     printer = Moonraker()
     with running(printer), closing(DeviceDaemon(
@@ -647,6 +654,9 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
         assert printer.scripts[-2:] == ["G91\nG1 X0.00001\nG90", "M400"]
 
         before = list(printer.scripts)
+        relative_oob = dispatch("motion.move_rel", args={"dx": 71})
+        error_is(relative_oob, ErrorCode.E_OUT_OF_BOUNDS, ExitCode.SAFETY_DENIED)
+        assert printer.scripts == before
         injection = dispatch("motion.macro", args={"message": "hello\r\nG28"})
         error_is(injection, ErrorCode.E_INVALID_ARGS, ExitCode.INVALID_USAGE)
         assert printer.scripts == before
@@ -667,7 +677,7 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
         assert printer.requests[-1].path == "/printer/firmware_restart"
         assert dispatch("sys.status").state["homed"] == []
         denied = dispatch("motion.move_safe", args=move_args)
-        error_is(denied, ErrorCode.E_NOT_HOMED, ExitCode.SAFETY_DENIED)
+        error_is(denied, ErrorCode.E_PRECONDITION_FAILED, ExitCode.SAFETY_DENIED)
         assert dispatch("motion.home_all", confirm=True).state["homed"] == ["X", "Y", "Z"]
 
         printer.klippy_state = "shutdown"
@@ -683,10 +693,3 @@ def test_moonraker_daemon(tmp_path: Path) -> None:
         assert failed.error and failed.error.fail_safe_applied == "Klipper emergency stop sent"
         assert printer.stopped.is_set()
         assert printer.scripts[-2:] == ["RESPOND MSG=verify", "M400"]
-
-
-def test_adapter_registry_discovers_all_adapters() -> None:
-    assert {
-        "duet_rrf", "grbl_sim", "http_json", "in_memory", "moonraker_http", "mujoco_twin",
-        "scpi_generic",
-    } <= set(AdapterRegistry().available_adapters())

@@ -122,7 +122,6 @@ def start_daemon(
     bundle: str,
     listen: str,
     confirm_mode: str,
-    allow_live_hardware: bool,
     token: str | None,
     *,
     reuse_running: bool = False,
@@ -138,7 +137,6 @@ def start_daemon(
                     not reuse_running
                     and (
                         current["confirm_mode"] != confirm_mode
-                        or current["allow_live_hardware"] != allow_live_hardware
                         or (token is not None and current["token"] != token)
                     )
                 )
@@ -155,8 +153,6 @@ def start_daemon(
             sys.executable, "-m", "daemon.main", "--bundle", bundle, "--listen", listen,
             "--confirm-mode", confirm_mode, "--run-dir", str(run_dir),
         ]
-        if allow_live_hardware:
-            command.append("--allow-live-hardware")
         env = os.environ.copy()
         if token is not None:
             env["CLI_DEVICE_IPC_TOKEN"] = token
@@ -191,7 +187,6 @@ def start_daemon(
                         "bundle": bundle,
                         "requested_listen": listen,
                         "confirm_mode": confirm_mode,
-                        "allow_live_hardware": allow_live_hardware,
                         "run_id": run_dir.name,
                     }
                     if _is_serving(record):

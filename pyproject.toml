@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "cli-any-device"
 version = "0.1.0"
-description = "Let AI drive all your devices — turn any open-source hardware into a safe, AI-callable CLI"
+description = "Let AI drive all your devices — turn any physical device into a safe, AI-callable CLI"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -44,15 +44,13 @@ cli-device = "cli.main:main"
 cli-device-d = "daemon.main:main"
 
 [project.entry-points."cli_any_device.adapters"]
-duet_rrf = "adapters.duet_rrf:create_adapter"
-mujoco_twin = "adapters.mujoco_twin:create_adapter"
-grbl_sim = "adapters.grbl_sim:create_adapter"
 scpi_generic = "adapters.scpi_generic:create_adapter"
 http_json = "adapters.http_json:create_adapter"
 moonraker_http = "adapters.moonraker_http:create_adapter"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
+    "DISCLAIMER.md",
     "adapter_spi",
     "adapters",
     "bundles",

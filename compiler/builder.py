@@ -91,17 +91,13 @@ def render_skill_md(bundle: DeviceBundle) -> str:
             "- Built-in `--target in_memory` runs an offline in-memory fake "
             "(no physical actuation)."
         )
-    if any(profile.is_real_hardware for profile in dev.targets.values()):
-        lines.append(
-            "- Live changes on real hardware require a verified bundle and daemon startup "
-            "with `--allow-live-hardware`."
-        )
     lines.extend(
         [
             "- Always pass `--json` and an explicit `--target <target>`.",
             "- Start every session with `sys detect` then `sys preflight`.",
-            "- Run `--dry-run` before mutating sequences; pass `--confirm` only when authorized.",
-            "- Use structured domain verbs instead of guessing raw coordinates or commands.",
+            "- Run `--dry-run` before mutating sequences to check the plan "
+            "and confirmation policy.",
+            "- Use structured service commands instead of raw protocol strings.",
         ]
     )
     if has_non_fake_targets:
@@ -132,12 +128,14 @@ def render_skill_md(bundle: DeviceBundle) -> str:
             f"2. `cli-device --bundle {dev.device_id} --json --target <target> sys preflight`",
             f"3. `cli-device --bundle {dev.device_id} --json --target <target> "
             "--dry-run <group> <verb> [args...]`",
-            "4. Execute live (with `--confirm` when required) and inspect `.ok` and `.error.step`.",
+            "4. If the plan requires confirmation, have a human run "
+            "`cli-device approve <plan_id>`, then execute with `--plan-id <plan_id>`.",
+            "5. For ordinary commands, execute directly. Inspect `.ok` and `.error.step`.",
             "",
             "## 4. Fault & Emergency-Stop Protocol",
             "- Exit codes: `0`=ok/dry-run, `1`=exec fault (fail-safe applied),",
             "  `2`=usage/capability, `3`=safety denied (zero actuation),",
-            "  `4`=needs `--confirm`, `5`=timeout, `99`=e-stop latched.",
+            "  `4`=confirmation required, `5`=timeout, `99`=e-stop latched.",
             "- On non-zero exit, do NOT blindly retry R3 commands: run `sys status` first.",
             f"- Software halt: `cli-device --bundle {dev.device_id} --json "
             "--target <target> sys abort` (lock-free).",
@@ -193,7 +191,7 @@ def render_hookup_md(bundle: DeviceBundle) -> str:
     for item in hk.preflight_prohibitions:
         lines.append(f"- {item}")
 
-    lines.extend(["", "## Field Verification Checklist (Required Before Live Hardware Use)"])
+    lines.extend(["", "## Hookup Verification Checklist"])
     for item in hk.field_verification_required:
         lines.append(f"- [ ] {item}")
 

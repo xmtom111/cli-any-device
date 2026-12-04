@@ -33,9 +33,7 @@ from core_types import (
     UnsupportedCapabilityError,
 )
 from safety_kernel.confirm import ApprovalStore, SessionLease, canonical_args_hash
-from safety_kernel.domains import DomainExtension, PreconditionContext, register_domains
-from safety_kernel.domains.labware_deck import LABWARE_DECK
-from safety_kernel.domains.motion_3d import MOTION_3D
+from safety_kernel.domains import DomainExtension, PreconditionContext
 from safety_kernel.predicates import (
     GateRejection,
     PostconditionError,
@@ -45,7 +43,7 @@ from safety_kernel.predicates import (
     validate_and_coerce_args,
 )
 
-DEFAULT_DOMAINS = register_domains(MOTION_3D, LABWARE_DECK)
+DEFAULT_DOMAINS = DomainExtension()
 
 ESTOP_ALLOWED_SERVICES = frozenset(
     {
@@ -68,7 +66,6 @@ class SafetyKernel:
         target_name: str,
         supervisor: SupervisorChannel,
         driver: ActionDriver,
-        allow_live_hardware: bool = False,
         domains: DomainExtension = DEFAULT_DOMAINS,
         confirm_mode: ConfirmMode = ConfirmMode.FLAG,
         approvals: ApprovalStore | None = None,
@@ -83,7 +80,6 @@ class SafetyKernel:
         self._profile: TargetProfile = bundle.device.targets[target_name]
         self._supervisor = supervisor
         self._driver = driver
-        self._allow_live_hardware = allow_live_hardware
         self._domains = domains
         self._confirm_mode = confirm_mode
         self._approvals = approvals if approvals is not None else ApprovalStore()
@@ -130,11 +126,6 @@ class SafetyKernel:
         t0 = time.perf_counter()
         raw_args = dict(args or {})
         mode = ExecutionMode.DRY_RUN if dry_run else ExecutionMode.LIVE
-        if not dry_run and confirm and self._confirm_mode != ConfirmMode.FLAG:
-            return self._confirmation_error(
-                service_name, t0, self._last_state, "Use an approved plan ID or a session lease."
-            )
-
         service = self._bundle.catalog.services.get(service_name)
         if service is None:
             state = self._safe_poll()
@@ -252,31 +243,6 @@ class SafetyKernel:
                 ),
             )
 
-        if (
-            mode == ExecutionMode.LIVE
-            and service.risk_class != RiskClass.R0_READ
-            and self._profile.is_real_hardware
-            and (
-                self._bundle.device.review_status != "verified"
-                or self._allow_live_hardware is not True
-            )
-        ):
-            return self._error_envelope(
-                service_name=service.name,
-                mode=mode,
-                t0=t0,
-                exit_code=ExitCode.SAFETY_DENIED,
-                state=state,
-                error=ErrorDetail(
-                    code=ErrorCode.E_LIVE_LOCKED,
-                    step="live_hardware_gate",
-                    reason=(
-                        "Live hardware changes require review_status: verified "
-                        "and daemon startup with --allow-live-hardware."
-                    ),
-                ),
-            )
-
         resolver = self._domains.coord_resolver.get(service.name)
         try:
             target_coords = resolver(coerced_args, state) if resolver is not None else None
@@ -319,7 +285,8 @@ class SafetyKernel:
 
         lease = self._approvals.lease_status(self._target_name)
         covered = lease is not None and lease.covers(service.name, service.risk_class)
-        if needs_confirm and not (confirm or approved or covered):
+        flag_confirmed = confirm and self._confirm_mode == ConfirmMode.FLAG
+        if needs_confirm and not (flag_confirmed or approved or covered):
             reason = (
                 "Pass --confirm."
                 if self._confirm_mode == ConfirmMode.FLAG
@@ -365,8 +332,6 @@ class SafetyKernel:
         )
 
     def _needs_confirmation(self, service: ServiceSpec, state: CanonicalMachineState) -> bool:
-        if self._confirm_mode != ConfirmMode.FLAG and service.risk_class != RiskClass.R0_READ:
-            return True
         if service.requires_confirm:
             return True
         if service.risk_class in self._profile.require_confirm_for_risks:

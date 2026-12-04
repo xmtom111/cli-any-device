@@ -1,0 +1,218 @@
+{
+  "generated_by": "cli-device bundle build scpi_psu",
+  "device_id": "scpi_psu",
+  "display_name": "OpenPSU-305",
+  "device_kind": "power_supply",
+  "version": "1.0.0",
+  "review_status": "verified",
+  "targets": {
+    "in_memory": {
+      "adapter_id": "in_memory",
+      "is_real_hardware": false,
+      "default_endpoint": "memory://scpi_psu",
+      "capabilities": [
+        "abort_oob",
+        "expert_raw",
+        "tcp_scpi"
+      ],
+      "require_confirm_for_risks": []
+    },
+    "scpi_sim": {
+      "adapter_id": "scpi_generic",
+      "is_real_hardware": false,
+      "default_endpoint": "tcp://127.0.0.1:5025",
+      "capabilities": [
+        "abort_oob",
+        "tcp_scpi"
+      ],
+      "require_confirm_for_risks": []
+    },
+    "hardware_real": {
+      "adapter_id": "scpi_generic",
+      "is_real_hardware": true,
+      "default_endpoint": "tcp://192.168.10.50:5025",
+      "capabilities": [
+        "abort_oob",
+        "tcp_scpi"
+      ],
+      "require_confirm_for_risks": []
+    }
+  },
+  "services": [
+    {
+      "name": "sys.detect",
+      "cli_group": "sys",
+      "cli_command": "detect",
+      "summary": "Identify the supply over SCPI.",
+      "returns_summary": "",
+      "risk_class": "R0_READ",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "sys.status",
+      "cli_group": "sys",
+      "cli_command": "status",
+      "summary": "Read voltage and output state.",
+      "returns_summary": "",
+      "risk_class": "R0_READ",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "sys.preflight",
+      "cli_group": "sys",
+      "cli_command": "preflight",
+      "summary": "Check that the supply is detected and idle.",
+      "returns_summary": "",
+      "risk_class": "R0_READ",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "sys.abort",
+      "cli_group": "sys",
+      "cli_command": "abort",
+      "summary": "Disable the output over an independent connection.",
+      "returns_summary": "",
+      "risk_class": "R0_READ",
+      "requires_confirm": false,
+      "bypasses_action_lock": true,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "sys.reset_estop",
+      "cli_group": "sys",
+      "cli_command": "reset-estop",
+      "summary": "Clear the latch after inspection with the output disabled.",
+      "returns_summary": "",
+      "risk_class": "R3_PHYSICAL_INIT",
+      "requires_confirm": true,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "instrument.read_probe",
+      "cli_group": "instrument",
+      "cli_command": "read-probe",
+      "summary": "Read temperature in degrees Celsius.",
+      "returns_summary": "",
+      "risk_class": "R0_READ",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": [
+        {
+          "name": "channel",
+          "type": "int",
+          "required": true,
+          "unit": null,
+          "min_value": 1.0,
+          "max_value": 4.0,
+          "default": null,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "name": "instrument.set_voltage",
+      "cli_group": "instrument",
+      "cli_command": "set-voltage",
+      "summary": "Set the supply voltage.",
+      "returns_summary": "",
+      "risk_class": "R1_CONFIG",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": [
+        {
+          "name": "voltage_v",
+          "type": "float",
+          "required": true,
+          "unit": "V",
+          "min_value": 0.0,
+          "max_value": 30.0,
+          "default": null,
+          "description": ""
+        }
+      ]
+    },
+    {
+      "name": "instrument.enable_output",
+      "cli_group": "instrument",
+      "cli_command": "enable-output",
+      "summary": "Enable the supply output.",
+      "returns_summary": "",
+      "risk_class": "R2_MOTION",
+      "requires_confirm": true,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "instrument.disable_output",
+      "cli_group": "instrument",
+      "cli_command": "disable-output",
+      "summary": "Disable the supply output.",
+      "returns_summary": "",
+      "risk_class": "R1_CONFIG",
+      "requires_confirm": false,
+      "bypasses_action_lock": false,
+      "expert_only": false,
+      "requires_capabilities": [],
+      "timeout_s": 5.0,
+      "args": []
+    },
+    {
+      "name": "expert.send_raw_scpi",
+      "cli_group": "expert",
+      "cli_command": "send-raw-scpi",
+      "summary": "Send a raw SCPI command.",
+      "returns_summary": "",
+      "risk_class": "R4_EXPERT",
+      "requires_confirm": true,
+      "bypasses_action_lock": false,
+      "expert_only": true,
+      "requires_capabilities": [
+        "expert_raw"
+      ],
+      "timeout_s": 5.0,
+      "args": [
+        {
+          "name": "command",
+          "type": "string",
+          "required": true,
+          "unit": null,
+          "min_value": null,
+          "max_value": null,
+          "default": null,
+          "description": ""
+        }
+      ]
+    }
+  ]
+}

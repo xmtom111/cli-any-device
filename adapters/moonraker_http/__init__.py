@@ -24,6 +24,9 @@ from core_types import (
     AdapterTransportError,
     ApiDialect,
     CanonicalMachineState,
+    CliAnyDeviceError,
+    ErrorCode,
+    ExitCode,
     HardwareFaultError,
     Identity,
     MachineLifecycle,
@@ -78,6 +81,7 @@ class MoonrakerAdapter(ConfiguredAdapter):
         super().__init__(config, ApiDialect.HTTP_REST, "http_rest", "axes_xyz", "abort_oob")
         self._http = JsonHttpClient(self.endpoint, config.options)
         self._safe_z: float | None = config.options.get("safe_z_mm")
+        self._axis_limits: dict[str, tuple[float, float]] = config.options.get("axis_limits", {})
         self._homing_valid = True
         self._gcode_offset: dict[str, float] = {}
 
@@ -139,6 +143,7 @@ class MoonrakerAdapter(ConfiguredAdapter):
         return replace(
             state, position=Position(position.get("X"), position.get("Y"), position.get("Z")),
             homed=homed, safe_z_mm=self._safe_z,
+            verified_flags=frozenset({"axes_homed"}) if set("XYZ") <= homed else frozenset(),
             properties={"idle_timeout": idle_state} if idle_state else {},
         )
 
@@ -167,6 +172,26 @@ class MoonrakerAdapter(ConfiguredAdapter):
             }
         if not coords:
             raise invalid_protocol("A Moonraker move requires at least one axis.", step)
+        position = state.position.to_dict()
+        for axis, value in coords.items():
+            bounds = self._axis_limits.get(axis)
+            if bounds is None:
+                continue
+            if relative and axis not in position:
+                raise CliAnyDeviceError(
+                    ErrorCode.E_UNKNOWN_STATE,
+                    f"Cannot check relative travel without a known {axis} position.",
+                    step=step,
+                    exit_code=ExitCode.SAFETY_DENIED,
+                )
+            target = value + position[axis] if relative else value
+            if not bounds[0] <= target <= bounds[1]:
+                raise CliAnyDeviceError(
+                    ErrorCode.E_OUT_OF_BOUNDS,
+                    f"Target {axis}={target} mm is outside limits {bounds}.",
+                    step=step,
+                    exit_code=ExitCode.SAFETY_DENIED,
+                )
         speed = _number(args["speed"], step) if "speed" in args else None
         if speed is not None and speed <= 0:
             raise invalid_protocol("G-code feed must be positive.", step)
@@ -280,7 +305,7 @@ class MoonrakerAdapter(ConfiguredAdapter):
     def apply_fail_safe(self, policy: str, reason: str) -> str:
         if policy == "none":
             return policy
-        if policy not in {"adapter_abort", "abort_m112", "retract_safe_z_or_halt"}:
+        if policy != "adapter_abort":
             raise UnsupportedCapabilityError(f"Moonraker cannot apply fail-safe '{policy}'.")
         if self._halted:
             return "Klipper emergency stop already latched"

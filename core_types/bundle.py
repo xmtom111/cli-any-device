@@ -32,40 +32,6 @@ class AxisLimit:
 
 
 @dataclass(frozen=True, slots=True)
-class ForbiddenZone:
-    """Optional axis-aligned keep-out volume for motion-capable devices."""
-
-    name: str
-    x_min: float
-    x_max: float
-    y_min: float
-    y_max: float
-    z_min: float
-    z_max: float
-    reason: str
-
-    def contains(self, x: float, y: float, z: float) -> bool:
-        return (
-            self.x_min <= x <= self.x_max
-            and self.y_min <= y <= self.y_max
-            and self.z_min <= z <= self.z_max
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class ToolSlotSpec:
-    """Optional end-effector / tool dock specification."""
-
-    tool_id: int
-    name: str
-    park_x_mm: float
-    park_y_mm: float
-    park_z_mm: float
-    length_mm: float
-    verified: bool
-
-
-@dataclass(frozen=True, slots=True)
 class HookupSection:
     """One named section in generated HOOKUP.md (addressable by anchor ID)."""
 
@@ -107,7 +73,7 @@ class TargetProfile:
 
 @dataclass(frozen=True, slots=True)
 class DeviceSpec:
-    """Parsed device.yaml specification for any open-source hardware device."""
+    """Parsed device.yaml specification for a physical device."""
 
     device_id: str
     display_name: str
@@ -119,9 +85,6 @@ class DeviceSpec:
     safety_limits: dict[str, NumericLimit] = field(default_factory=dict)
     axes: dict[str, AxisLimit] = field(default_factory=dict)
     default_safe_z_mm: float | None = None
-    min_safe_z_margin_mm: float = 10.0
-    forbidden_zones: tuple[ForbiddenZone, ...] = ()
-    tools: dict[int, ToolSlotSpec] = field(default_factory=dict)
     source_inputs: dict[str, Any] = field(default_factory=dict)
     review_status: str = "draft"
 

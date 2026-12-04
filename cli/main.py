@@ -65,7 +65,8 @@ def _load_schema_for_bundle(bundle_ref: str, *, use_generated: bool = True) -> d
         validate_bundle(loaded)
         return render_cli_schema(loaded)
     schema_path = REPO_ROOT / "docs" / "generated" / loaded.device.device_id / "cli_schema.json"
-    if schema_path.exists():
+    canonical_dir = REPO_ROOT / "bundles" / loaded.device.device_id
+    if bundle_dir == canonical_dir and schema_path.is_file():
         parsed = json.loads(schema_path.read_text(encoding="utf-8"))
         if isinstance(parsed, dict) and parsed.get("device_id") == loaded.device.device_id:
             return parsed
@@ -80,8 +81,6 @@ def _format_state_brief(state: dict[str, Any]) -> str:
         parts.append("ESTOP=LATCHED")
     if state.get("homed"):
         parts.append(f"homed={','.join(state['homed'])}")
-    if state.get("active_tool") is not None:
-        parts.append(f"tool={state['active_tool']}")
     pos = state.get("pos")
     if isinstance(pos, dict) and pos:
         coords = " ".join(f"{k}={v}" for k, v in pos.items())
@@ -203,7 +202,7 @@ def _call_daemon(state: CLIContext, **request: Any) -> dict[str, Any]:
 
     try:
         record = start_daemon(
-            state.bundle, state.requested_listen, ConfirmMode.TTY.value, False, token,
+            state.bundle, state.requested_listen, ConfirmMode.TTY.value, token,
             reuse_running=True,
         )
     except (OSError, ValueError) as exc:
@@ -339,7 +338,7 @@ def bundle_group() -> None:
     "device_kind",
     default="generic_machine",
     show_default=True,
-    help="Device category (e.g. instrument, engraver, lamp, motion_platform).",
+    help="Device category (e.g. power_supply, instrument, relay, vehicle_ecu).",
 )
 @click.option(
     "--interface",
@@ -636,8 +635,8 @@ def use_cmd(state: CLIContext, bundle_ref: str, target: str, listen: str | None)
     type=click.Choice([ConfirmMode.TTY.value, ConfirmMode.TOKEN.value]),
     default=ConfirmMode.TTY.value,
     show_default=True,
+    help="Set the human approval mode for actions that require confirmation.",
 )
-@click.option("--allow-live-hardware", is_flag=True)
 @click.option("--token-file", type=click.Path(dir_okay=False, path_type=Path))
 @click.pass_obj
 def up_cmd(
@@ -645,7 +644,6 @@ def up_cmd(
     bundle: str | None,
     listen: str | None,
     confirm_mode: str,
-    allow_live_hardware: bool,
     token_file: Path | None,
 ) -> None:
     """Start the managed daemon."""
@@ -655,7 +653,7 @@ def up_cmd(
     token = _ipc_token(token_file or state.token_file)
     try:
         record = start_daemon(
-            bundle, listen or state.requested_listen, confirm_mode, allow_live_hardware, token,
+            bundle, listen or state.requested_listen, confirm_mode, token,
         )
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc

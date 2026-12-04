@@ -8,7 +8,7 @@ from typing import Any
 
 
 class ExitCode(IntEnum):
-    """CLI process exit codes defined in Technical Roadmap Section 6.4."""
+    """CLI process exit codes."""
 
     OK = 0
     EXECUTION_ERROR = 1
@@ -23,21 +23,11 @@ class ErrorCode(StrEnum):
     """Machine-readable error codes emitted in JSON command envelopes."""
 
     E_NOT_DETECTED = "E_NOT_DETECTED"
-    E_NOT_HOMED = "E_NOT_HOMED"
     E_UNKNOWN_STATE = "E_UNKNOWN_STATE"
-    E_UNSAFE_Z = "E_UNSAFE_Z"
     E_OUT_OF_BOUNDS = "E_OUT_OF_BOUNDS"
-    E_TOOL_ALREADY_LOADED = "E_TOOL_ALREADY_LOADED"
-    E_NO_TOOL_LOADED = "E_NO_TOOL_LOADED"
-    E_TOOL_PRESENT = "E_TOOL_PRESENT"
-    E_DECK_NOT_LOADED = "E_DECK_NOT_LOADED"
-    E_LABWARE_NOT_LOADED = "E_LABWARE_NOT_LOADED"
-    E_WELL_NOT_FOUND = "E_WELL_NOT_FOUND"
-    E_SAFE_Z_TOO_LOW = "E_SAFE_Z_TOO_LOW"
     E_PRECONDITION_FAILED = "E_PRECONDITION_FAILED"
     E_POSTCONDITION_FAILED = "E_POSTCONDITION_FAILED"
     E_CONFIRM_REQUIRED = "E_CONFIRM_REQUIRED"
-    E_LIVE_LOCKED = "E_LIVE_LOCKED"
     E_UNSUPPORTED_CAPABILITY = "E_UNSUPPORTED_CAPABILITY"
     E_INVALID_ARGS = "E_INVALID_ARGS"
     E_UNKNOWN_SERVICE = "E_UNKNOWN_SERVICE"
@@ -126,7 +116,7 @@ class AdapterTransportError(CliAnyDeviceError):
 
 
 class AdapterTimeoutError(CliAnyDeviceError):
-    """Raised when awaiting motion completion or supervisor response times out."""
+    """Raised when awaiting action completion or supervisor response times out."""
 
     def __init__(self, reason: str, *, step: str = "await_settled") -> None:
         super().__init__(

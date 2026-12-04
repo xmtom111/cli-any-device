@@ -1,8 +1,8 @@
 """Generic semi-automated bundle drafter (interface + manual/host API -> YAML bundle).
 
 Uses Python AST inspection ONLY — never imports or executes untrusted vendor host code.
-Produces a human-reviewable draft bundle marked ``review_status: draft`` that immediately
-compiles via ``cli-device bundle build`` and runs against the generic daemon + safety_kernel.
+Draft bundles compile via ``cli-device bundle build`` and run with the generic daemon
+and safety kernel. The ``review_status`` field records author review metadata.
 """
 
 from __future__ import annotations
@@ -76,27 +76,15 @@ _UNIT_ALIASES: dict[str, set[str]] = {
 }
 
 _OUTPUT_DEVICE_KINDS = frozenset(
-    {"radio", "instrument", "psu", "power_supply", "sensor", "probe", "transceiver"}
+    {"radio", "instrument", "psu", "power_supply", "relay", "sensor", "probe", "transceiver"}
 )
 
 
-def _is_rrf_interface(interface_type: str) -> bool:
-    low = interface_type.lower()
-    return "rrf" in low or "duet" in low
-
-
-def _default_fail_safe(
-    *,
-    interface_type: str,
-    device_kind: str,
-    risk_class: str,
-) -> str:
+def _default_fail_safe(*, device_kind: str, risk_class: str) -> str:
     if risk_class in ("R0_READ", "R1_CONFIG"):
         return "none"
-    if _is_rrf_interface(interface_type):
-        return "abort_m112" if risk_class in ("R3_PHYSICAL_INIT", "R4_EXPERT") else "halt_motion"
     if device_kind.lower() in _OUTPUT_DEVICE_KINDS:
-        return "disable_output" if risk_class == "R2_MOTION" else "adapter_abort"
+        return "disable_output"
     return "adapter_abort"
 
 
@@ -106,7 +94,7 @@ def _classify_method(name: str, doc: str) -> tuple[str, str, bool, bool]:
     doc_low = doc.lower()
     if any(tok in low for tok in ("raw", "gcode", "scpi", "send_cmd", "send_at", "unlock")):
         return ("expert", "R4_EXPERT", True, True)
-    if any(tok in low for tok in ("home", "calibrate", "init", "pickup", "park", "reset")):
+    if any(tok in low for tok in ("home", "calibrate", "init", "reset")):
         return ("", "R3_PHYSICAL_INIT", True, False)
     if any(
         tok in low
@@ -175,7 +163,6 @@ def _extract_host_api_services(
     default_group: str,
     primary_capability: str,
     *,
-    interface_type: str,
     device_kind: str,
 ) -> list[dict[str, Any]]:
     services: list[dict[str, Any]] = []
@@ -221,7 +208,6 @@ def _extract_host_api_services(
             preconditions = ["detected", "not_estop_latched"]
             postconditions = ["idle"] if risk_class != "R0_READ" else []
             fail_safe = _default_fail_safe(
-                interface_type=interface_type,
                 device_kind=device_kind,
                 risk_class=risk_class,
             )
@@ -429,7 +415,7 @@ def _base_system_services(*, reset_fail_safe: str) -> list[dict[str, Any]]:
         },
         {
             "name": "sys.reset_estop",
-            "summary": "Clear latched e-stop after physical inspection (requires --confirm).",
+            "summary": "Clear the latched e-stop after physical inspection and confirmation.",
             "returns_summary": "lifecycle=IDLE",
             "risk_class": "R3_PHYSICAL_INIT",
             "args": [],
@@ -457,7 +443,7 @@ def draft_bundle(
     host_api_paths: Sequence[Path] = (),
     output_dir: Path,
 ) -> Path:
-    """Draft device.yaml and catalog.yaml for ANY open-source machine from interface + inputs."""
+    """Draft device.yaml and catalog.yaml from interface details and source inputs."""
     clean_id = re.sub(r"[^a-z0-9_]+", "_", device_id.lower()).strip("_")
     default_group = re.sub(r"[^a-z0-9_]+", "_", device_kind.lower()).strip("_") or clean_id
     primary_cap = f"{default_group}_control"
@@ -467,13 +453,11 @@ def draft_bundle(
         host_api_paths,
         default_group,
         primary_cap,
-        interface_type=interface_type,
         device_kind=device_kind,
     )
     limits = _bind_limits_to_service_args(raw_limits, extracted_services)
 
     reset_fail_safe = _default_fail_safe(
-        interface_type=interface_type,
         device_kind=device_kind,
         risk_class="R3_PHYSICAL_INIT",
     )
@@ -507,7 +491,7 @@ def draft_bundle(
         "hookup": {
             "primary_interface": f"{interface_type} ({endpoint})",
             "default_endpoint": endpoint,
-            "fallback_interface": "Diagnostic read-only console (review before production).",
+            "fallback_interface": "Read-only diagnostic console.",
             "completion_semantics": (
                 "Hardware/simulator adapters MUST wait for device acknowledgement/idle state via "
                 "SupervisorChannel.await_settled() before returning exit code 0; the built-in "
@@ -520,7 +504,7 @@ def draft_bundle(
             ),
             "preflight_prohibitions": prohibitions,
             "field_verification_required": [
-                "Human review and sign-off on drafted safety limits, risk classes, and wiring.",
+                "Check safety limits against the device documentation and verify the wiring.",
                 "Verify physical emergency stop / power disconnect before live operation.",
                 f"Verify actual interface address/port matches {endpoint}.",
             ],
@@ -565,10 +549,10 @@ def draft_bundle(
                 "is_real_hardware": True,
                 "default_endpoint": endpoint,
                 "capabilities": all_caps,
-                "require_confirm_for_risks": ["R2_MOTION", "R3_PHYSICAL_INIT", "R4_EXPERT"],
+                "require_confirm_for_risks": ["R3_PHYSICAL_INIT", "R4_EXPERT"],
                 "notes": (
-                    "Real hardware target placeholder. Implement SupervisorChannel + ActionDriver "
-                    "and complete human sign-off before live use."
+                    "Configure a compatible adapter for this hardware target or implement "
+                    "SupervisorChannel and ActionDriver."
                 ),
             },
         },
