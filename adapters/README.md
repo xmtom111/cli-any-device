@@ -1,6 +1,6 @@
 # Adapters
 
-CLI-Any-Device registers three config-driven plugins under the `cli_any_device.adapters` entry point group. Set the target's `adapter_id`, endpoint, capabilities, and `adapter_options` in `device.yaml`. Define service mappings under `protocol` in `catalog.yaml`.
+Choose an adapter for the device's documented interface. Set the target's `adapter_id`, `default_endpoint`, capabilities, and `adapter_options` in `device.yaml`. Map each service under `protocol` in `catalog.yaml`.
 
 | Adapter | Interface | Target options | Service protocol |
 | --- | --- | --- | --- |
@@ -8,8 +8,8 @@ CLI-Any-Device registers three config-driven plugins under the `cli_any_device.a
 | `http_json` | HTTP JSON API | `status_path`, `status_map`, `settled_key`, `abort_path` | `path`, `method`, `query`, `body`, `response_map` |
 | `moonraker_http` | Moonraker HTTP API | `safe_z_mm`, `axis_limits`, `auth_header`, `auth_env_var` | `gcode` for catalog-defined commands |
 
-The built-in `in_memory` adapter runs without a device connection. It uses service arguments or explicit `protocol.property` and `protocol.value` entries to update simulated state. Configure `initial_properties`, `abort_properties`, `reset_properties`, and `fail_safe_properties` on the target. A query may supply a `protocol.simulated_value` for the offline response.
+The `in_memory` adapter lets you exercise a bundle against local state. Configure `initial_properties`, `abort_properties`, `reset_properties`, and `fail_safe_properties` in `adapter_options`. Writes use service arguments or `protocol.property` and `protocol.value`. Set `protocol.simulated_value` for query responses.
 
 See the [OpenPSU-305 example bundle](../bundles/scpi_psu/) for in-memory, loopback SCPI, and hardware target configurations.
 
-For a different interface, implement `ActionDriver` and `SupervisorChannel` from the [adapter SPI](../adapter_spi/protocols.py). Publish a factory that accepts `AdapterConfig` and returns an `AdapterPair` under your plugin's `cli_any_device.adapters` entry point. Use that entry point name as the target's `adapter_id`.
+For a custom interface, implement `ActionDriver` and `SupervisorChannel`. Register a factory that accepts `AdapterConfig` and returns an `AdapterPair` under the `cli_any_device.adapters` entry point group. Set `adapter_id` to the entry point name. See the [adapter SPI](../adapter_spi/protocols.py).

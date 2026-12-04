@@ -14,7 +14,7 @@ description: "Operate OpenPSU-305 with the cli-device toolkit."
 - Always pass `--json` and an explicit `--target <target>`.
 - Start every session with `sys detect` then `sys preflight`.
 - Run `--dry-run` before mutating sequences to check the plan and confirmation policy.
-- Use structured domain verbs instead of guessing raw coordinates or commands.
+- Use structured service commands instead of raw protocol strings.
 - On hardware/simulator targets (not `in_memory`), commands wait for supervisor completion: Wait for `*OPC?` to return 1, then poll voltage and output state.
 
 ## 2. Atomic Service Catalog

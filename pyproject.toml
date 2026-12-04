@@ -50,6 +50,7 @@ moonraker_http = "adapters.moonraker_http:create_adapter"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
+    "DISCLAIMER.md",
     "adapter_spi",
     "adapters",
     "bundles",

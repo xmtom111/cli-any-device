@@ -74,7 +74,7 @@ services:
       value: false
 
   - name: expert.send_raw_scpi
-    summary: Send a raw SCPI command to the in-memory target.
+    summary: Send a raw SCPI command.
     risk_class: R4_EXPERT
     expert_only: true
     requires_confirm: true

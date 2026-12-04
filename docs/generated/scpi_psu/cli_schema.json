@@ -191,7 +191,7 @@
       "name": "expert.send_raw_scpi",
       "cli_group": "expert",
       "cli_command": "send-raw-scpi",
-      "summary": "Send a raw SCPI command to the in-memory target.",
+      "summary": "Send a raw SCPI command.",
       "returns_summary": "",
       "risk_class": "R4_EXPERT",
       "requires_confirm": true,

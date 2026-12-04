@@ -97,7 +97,7 @@ def render_skill_md(bundle: DeviceBundle) -> str:
             "- Start every session with `sys detect` then `sys preflight`.",
             "- Run `--dry-run` before mutating sequences to check the plan "
             "and confirmation policy.",
-            "- Use structured domain verbs instead of guessing raw coordinates or commands.",
+            "- Use structured service commands instead of raw protocol strings.",
         ]
     )
     if has_non_fake_targets:

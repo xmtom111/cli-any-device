@@ -11,77 +11,84 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB" alt="Python 3.11+" />
 </p>
 
-Turn a device manual or Python host API into a YAML bundle, a safety-gated CLI, an agent skill, and a hookup guide. The daemon checks capabilities, limits, and approvals before dispatching actions through an adapter.
-
-**Status.** Offline, simulation, and loopback test paths are verified. End-to-end validation on physical hardware has yet to be completed. The devices under `tests/fixtures/` are synthetic offline fixtures.
+CLI-Any-Device is a general framework that lets AI agents operate physical devices through a structured CLI, compact agent skills, and MCP. Use it with bench instruments, electrical equipment, relays, vehicle and EV computers, or any hardware with a connectable interface and a manual, schematic, or host API. Define the commands in a device bundle, connect directly over a cable or documented network interface, and run commands as soon as the target is configured.
 
 <p align="center">
-  <img src="docs/assets/demo-terminal.gif" alt="Recorded terminal session with the in-memory OpenPSU-305 target" width="92%" />
+  <img src="docs/assets/demo-terminal.gif" alt="Recorded terminal session with the OpenPSU-305 in-memory target" width="92%" />
 </p>
 
-## Install
+## Disclaimer
 
-Requires Python 3.11+. Choose either tool installer.
+CLI-Any-Device sends real commands to physical equipment, including vehicles, EV systems and computers, electrical equipment, and any other hardware you connect. **You are solely responsible for equipment damage, personal injury, property damage, and any other loss arising from your use.** The authors and contributors disclaim liability for those outcomes.
 
-```bash
-uv tool install 'git+https://github.com/xmtom111/cli-any-device.git'
-pipx install 'git+https://github.com/xmtom111/cli-any-device.git'
-```
+CLI-Any-Device wraps documented or open interfaces that you connect yourself. You are responsible for lawful, authorized use, compliance with safety regulations, checking wiring and limits, and keeping a physical emergency stop or power disconnect within reach. Read the full [DISCLAIMER.md](DISCLAIMER.md).
 
-To install a local wheel, build it with `uv build --wheel` in the checkout and pass the wheel path to `uv tool install` or `pipx install`.
+## How to Use
 
-For development, run from the repository root.
+1. **Install**
 
-```bash
-uv venv .venv
-source .venv/bin/activate
-uv pip install -e '.[dev]'
-```
+   Requires Python 3.11 or later. Choose either tool installer.
 
-## Quickstart
+   ```bash
+   uv tool install 'git+https://github.com/xmtom111/cli-any-device.git'
+   pipx install 'git+https://github.com/xmtom111/cli-any-device.git'
+   ```
 
-Try the OpenPSU-305 example from a checkout with its offline `in_memory` target.
+   For development, run these commands from the checkout.
 
-```bash
-cli-device use ./bundles/scpi_psu --target in_memory
-cli-device up
-cli-device sys detect
-cli-device instrument set-voltage --voltage-v 12.0
-cli-device --dry-run instrument enable-output
-cli-device sys status
-cli-device down
-```
+   ```bash
+   uv venv .venv
+   source .venv/bin/activate
+   uv pip install -e '.[dev]'
+   ```
 
-`cli-device use` saves the bundle and target. With saved defaults, a command auto-starts the daemon when needed. Use `cli-device up` and `cli-device down` to manage it explicitly, or `--no-auto-start` to suppress auto-start for a command.
+2. **Pick or draft a device bundle**
 
-The managed daemon defaults to authenticated loopback TCP on an automatically assigned port. To choose a port, pass `--listen tcp://127.0.0.1:<port>` to `cli-device up` or `cli-device-d`. The CLI reuses the managed daemon's bearer token. For a manually started daemon, supply the same token to both sides via `--token-file` or `CLI_DEVICE_IPC_TOKEN`. Unix sockets are also supported.
+   Start with the SCPI power supply example, or run `cli-device bundle draft` with `--manual` or `--host-api` to draft a bundle from documentation or a Python host API. You can also write the YAML directly with `scpi_generic`, `http_json`, `moonraker_http`, or a custom SPI adapter. See the [example bundle](bundles/scpi_psu/) and [adapter guide](adapters/README.md).
 
-### Human approval
+   Review `device.yaml` and `catalog.yaml`, then run `cli-device bundle build <bundle>` to validate the bundle and generate a compact `SKILL.md`, a `HOOKUP.md`, and `cli_schema.json`.
 
-Ordinary commands execute as soon as the target is connected and the command's safety checks pass. The service and target declarations determine which actions require confirmation. The daemon's `--confirm-mode` setting controls how it handles those actions.
+3. **Hook up and connect**
 
-With `--confirm-mode=tty` (the default) or `--confirm-mode=token`, a human can use `--confirm` in an interactive terminal. For an agent workflow, preview the action with `--dry-run`, have a human run `cli-device approve <plan_id>` in an interactive terminal, then repeat the same action with `--plan-id <plan_id>`. Plans are single-use and bound to the target, arguments, and machine state.
+   Follow `HOOKUP.md` to connect the cable or interface. Set the target's `default_endpoint` in `device.yaml`, then run `cli-device use <bundle> --target <target>`. The next device command starts the managed daemon as needed.
 
-For repeated actions, a human can use `cli-device lease grant` with a target, a TTL in seconds, a maximum risk, and optional `--allow-service` restrictions. Use `cli-device lease status` and `cli-device lease revoke` to inspect or end the lease.
+   To set the endpoint when starting the daemon manually, run `cli-device-d --bundle <bundle> --endpoint <target>=<endpoint>`. Pass `--socket /tmp/cli-device-d.sock` to `cli-device` to connect to that daemon.
 
-## Device bundles and adapters
+4. **Drive the device through the CLI, an agent skill, or MCP**
 
-`cli-device bundle draft` reads manuals and parses Python host APIs without executing vendor code. Review the resulting `device.yaml` and `catalog.yaml`, then run `cli-device bundle build <bundle>` to validate them and generate `SKILL.md`, `HOOKUP.md`, and `cli_schema.json`.
+   Run this sequence from the checkout with the SCPI bundle's `in_memory` target.
 
-The config-driven `scpi_generic`, `http_json`, and `moonraker_http` adapters use YAML for supported devices, with zero per-device Python. Choose an adapter and set target-level `adapter_options` in `device.yaml`. Define each service's protocol mapping in the catalog's `protocol` block. The synthetic SCPI supply shows both files. See the [OpenPSU-305 example bundle](bundles/scpi_psu/) and [adapter guide](adapters/README.md).
+   ```bash
+   cli-device use ./bundles/scpi_psu --target in_memory
+   cli-device sys detect
+   cli-device instrument set-voltage --voltage-v 12.0
+   cli-device --dry-run instrument enable-output
+   cli-device sys abort
+   cli-device down
+   ```
+
+   Setting the voltage runs immediately after detection. The dry run prints the plan for enabling output and shows that live execution requires confirmation. The lock-free `sys abort` command disables the supply output.
+
+   To run the same sequence on a compatible SCPI power supply, set the `hardware_real` endpoint to your device's address and select `--target hardware_real` in the `use` command. The rest of the workflow is identical.
+
+### Built-in safety
+
+Ordinary commands run as soon as their checks pass. The safety kernel enforces argument bounds, `safety_limits`, capability checks, and preconditions. Completion barriers wait for the adapter to report that an action has finished. The kernel checks postconditions and applies the configured `fail_safe` on execution faults. `sys abort` bypasses the action lock and latches the software emergency stop.
+
+Explicit human confirmation applies to actions marked dangerous or irreversible by the bundle. Use `--confirm` in an interactive terminal to review and approve an action. In an agent workflow, run `--dry-run`, have a human run `cli-device approve <plan_id>` in an interactive terminal, then repeat the action with `--plan-id <plan_id>`. For repeated actions, a human can use `cli-device lease grant` to grant approval for a target, time limit, and maximum risk, with optional service restrictions.
+
+### Agent integration
+
+- `cli-device skill install <bundle>` installs a compact `SKILL.md` with commands and operating rules, so agents can work without rereading the control code. Run `cli-device skill install --meta` to install the device onboarding skill. Both default to `.claude/skills/` and `.agents/skills/` in the current project.
+- `cli-device mcp serve` runs a pure-stdlib stdio MCP server for the selected bundle and target. It exposes catalog services through the daemon, supports dry runs and approved plan IDs, and automatically excludes `R4_EXPERT` services and the `expert` group.
+
+## Architecture
 
 <p align="center">
   <img src="docs/assets/architecture.png" alt="Build-time and runtime architecture" width="100%" />
 </p>
 
-The daemon runs each action through the shared safety kernel. The kernel validates state and bounds, waits for the adapter's completion barrier, and checks postconditions. Software abort bypasses the action lock. Physical emergency stops are handled at the machine.
-
-## Agent integration
-
-- `cli-device skill install <bundle>` installs the bundle's skill. `cli-device skill install --meta` installs the device onboarding skill. Both default to writing `SKILL.md` under `.claude/skills/` and `.agents/skills/` in the current project.
-- `cli-device mcp serve` runs a pure-stdlib stdio MCP server using the selected bundle and target. It exposes catalog services through the daemon and excludes `R4_EXPERT` and the `expert` group. Tools support dry runs and approved plan IDs.
-
-## Repository layout
+## Repository Layout
 
 | Path | Role |
 | --- | --- |
@@ -92,8 +99,9 @@ The daemon runs each action through the shared safety kernel. The kernel validat
 | `adapters/` | Three built-in protocol plugins |
 | `bundles/scpi_psu/`, `docs/generated/scpi_psu/` | OpenPSU-305 example bundle and its generated files |
 | `skills/` | Agent onboarding skill |
-| `tests/` | Runtime, adapter, and architecture tests plus synthetic fixtures |
-| `docs/assets/` | Banner, architecture diagram, and recorded offline demo |
+| `tests/` | Runtime, adapter, and architecture tests and fixtures |
+| `docs/assets/` | Banner, architecture diagram, and terminal recording |
+| `DISCLAIMER.md` | Physical equipment use and operator responsibility |
 
 ## Verification
 
