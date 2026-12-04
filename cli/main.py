@@ -203,7 +203,7 @@ def _call_daemon(state: CLIContext, **request: Any) -> dict[str, Any]:
 
     try:
         record = start_daemon(
-            state.bundle, state.requested_listen, ConfirmMode.TTY.value, False, token,
+            state.bundle, state.requested_listen, ConfirmMode.TTY.value, token,
             reuse_running=True,
         )
     except (OSError, ValueError) as exc:
@@ -636,8 +636,8 @@ def use_cmd(state: CLIContext, bundle_ref: str, target: str, listen: str | None)
     type=click.Choice([ConfirmMode.TTY.value, ConfirmMode.TOKEN.value]),
     default=ConfirmMode.TTY.value,
     show_default=True,
+    help="Set the human approval mode for actions that require confirmation.",
 )
-@click.option("--allow-live-hardware", is_flag=True)
 @click.option("--token-file", type=click.Path(dir_okay=False, path_type=Path))
 @click.pass_obj
 def up_cmd(
@@ -645,7 +645,6 @@ def up_cmd(
     bundle: str | None,
     listen: str | None,
     confirm_mode: str,
-    allow_live_hardware: bool,
     token_file: Path | None,
 ) -> None:
     """Start the managed daemon."""
@@ -655,7 +654,7 @@ def up_cmd(
     token = _ipc_token(token_file or state.token_file)
     try:
         record = start_daemon(
-            bundle, listen or state.requested_listen, confirm_mode, allow_live_hardware, token,
+            bundle, listen or state.requested_listen, confirm_mode, token,
         )
     except (OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc

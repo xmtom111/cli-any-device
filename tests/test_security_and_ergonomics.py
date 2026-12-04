@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from adapter_spi import (
     AbortResult,
@@ -29,6 +30,7 @@ from adapter_spi import (
 from compiler import load_bundle
 from core_types import ConfirmMode, ErrorCode, ExitCode, RiskClass
 from daemon import AdapterRegistry, DaemonIPCClient, DaemonTCPServer, DeviceDaemon
+from test_generic_adapters import SCPI_BUNDLE, ScpiPSU, running
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = REPO_ROOT / "bundles" / "jubilee"
@@ -109,12 +111,14 @@ def isolated_cli_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iter
 
 
 @contextmanager
-def _real_daemon(tmp_path: Path, *options: str) -> Iterator[tuple[str, ...]]:
+def _real_daemon(
+    tmp_path: Path, *options: str, bundle: Path = BUNDLE, target: str = TARGET,
+) -> Iterator[tuple[str, ...]]:
     run_dir = tmp_path / "daemon"
     run_dir.mkdir()
     with subprocess.Popen(
         [
-            _entrypoint("cli-device-d"), "--bundle", str(BUNDLE), "--listen", "tcp://127.0.0.1:0",
+            _entrypoint("cli-device-d"), "--bundle", str(bundle), "--listen", "tcp://127.0.0.1:0",
             "--run-dir", str(run_dir), *options,
         ],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -138,7 +142,7 @@ def _real_daemon(tmp_path: Path, *options: str) -> Iterator[tuple[str, ...]]:
             token_file = run_dir / "token"
             token_file.write_text(ready["token"] + "\n", encoding="utf-8")
             yield (
-                "--bundle", str(BUNDLE), "--target", TARGET, "--listen", ready["listen"],
+                "--bundle", str(bundle), "--target", target, "--listen", ready["listen"],
                 "--token-file", str(token_file),
             )
         finally:
@@ -161,19 +165,40 @@ def _dry_run_home(base: tuple[str, ...]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("confirm_mode", [ConfirmMode.TTY, ConfirmMode.TOKEN])
-def test_non_tty_confirm_cannot_actuate_a_real_daemon(
+def test_cli_on_draft_hardware_executes_ordinary_commands_and_rejects_forged_confirmation(
     tmp_path: Path, confirm_mode: ConfirmMode,
 ) -> None:
+    bundle = tmp_path / "scpi"
+    shutil.copytree(SCPI_BUNDLE, bundle)
+    device_path = bundle / "device.yaml"
+    device = yaml.safe_load(device_path.read_text(encoding="utf-8"))
+    device["review_status"] = "draft"
+    device_path.write_text(yaml.safe_dump(device), encoding="utf-8")
+
+    target = "hardware_real"
+    psu = ScpiPSU()
     options = ("--confirm-mode", confirm_mode.value) if confirm_mode == ConfirmMode.TOKEN else ()
-    with _real_daemon(tmp_path, *options) as base:
+    with running(psu), _real_daemon(
+        tmp_path, *options, "--endpoint", f"{target}={psu.endpoint}", bundle=bundle, target=target,
+    ) as base:
         before = _agent(*base, "sys", "detect")
         assert before["confirm_mode"] == confirm_mode.value
-        attack = _agent(*base, "--confirm", *HOME_ALL, code=ExitCode.CONFIRM_REQUIRED)
+        assert before["data"]["identity"]["is_real_hardware"] is True
+        changed = _agent(*base, "instrument", "set-voltage", "--voltage-v", "5")
+        assert changed["state"]["properties"]["voltage_v"] == psu.voltage == 5
+        changed = _agent(*base, "--confirm", "instrument", "set-voltage", "--voltage-v", "6")
+        assert changed["state"]["properties"]["voltage_v"] == psu.voltage == 6
+
+        enable = ("instrument", "enable-output")
+        denied = _agent(*base, *enable, code=ExitCode.CONFIRM_REQUIRED)
+        assert denied["error"]["code"] == ErrorCode.E_CONFIRM_REQUIRED
+        attack = _agent(*base, "--confirm", *enable, code=ExitCode.CONFIRM_REQUIRED)
         assert attack["error"]["code"] == ErrorCode.E_CONFIRM_REQUIRED
         assert attack["error"]["step"] == "confirm_gate"
         after = _agent(*base, "sys", "status")
-        assert after["state"] == before["state"]
-        assert after["state"]["homed"] == []
+        assert after["state"] == changed["state"]
+        assert not psu.output
+        assert all(command != "OUTP ON" for command, _ in psu.commands)
 
 
 def test_token_plan_approval_is_tty_only_single_use_and_bound_to_state(tmp_path: Path) -> None:
@@ -223,13 +248,20 @@ def test_interactive_confirm_previews_and_honors_the_answer(tmp_path: Path) -> N
 
 
 def test_session_lease_limits_risk_and_services_and_abort_revokes_it(tmp_path: Path) -> None:
+    bundle = tmp_path / "jubilee"
+    shutil.copytree(BUNDLE, bundle)
+    device_path = bundle / "device.yaml"
+    device = yaml.safe_load(device_path.read_text(encoding="utf-8"))
+    device["targets"][TARGET]["require_confirm_for_risks"].append(RiskClass.R2_MOTION.value)
+    device_path.write_text(yaml.safe_dump(device), encoding="utf-8")
+
     grant = (
         "lease", "grant", "--target", TARGET, "--ttl", "30",
         "--max-risk", RiskClass.R2_MOTION.value, "--allow-service", "motion.move_safe",
         "--allow-service", "motion.home_all", "--allow-service", "expert.gcode",
     )
     move_safe = ("motion", "move-safe", "--x", "10", "--y", "20")
-    with _real_daemon(tmp_path, "--confirm-mode", "token") as base:
+    with _real_daemon(tmp_path, "--confirm-mode", "token", bundle=bundle) as base:
         _agent(*base, "sys", "detect")
         _human(*base, "--confirm", *HOME_ALL, answer="y")
         refused = _agent(*base, *grant, code=ExitCode.CONFIRM_REQUIRED)
@@ -260,6 +292,10 @@ def test_session_lease_limits_risk_and_services_and_abort_revokes_it(tmp_path: P
         _human(*base, *grant)
         assert _agent(*base, "sys", "abort")["state"]["estop_latched"] is True
         assert _agent(*base, "lease", "status")["data"]["lease"] is None
+        _human(*base, "--confirm", "sys", "reset-estop", answer="y")
+        _human(*base, "--confirm", *HOME_ALL, answer="y")
+        after_abort = _agent(*base, *move_safe, code=ExitCode.CONFIRM_REQUIRED)
+        assert after_abort["error"]["code"] == ErrorCode.E_CONFIRM_REQUIRED
 
 
 def test_tcp_bearer_auth_and_second_cli_process_unblocks_action(tmp_path: Path) -> None:
@@ -351,6 +387,9 @@ def test_use_up_down_and_implicit_auto_start(isolated_cli_config: Path, tmp_path
     token_file.write_text("managed-test-token\n", encoding="utf-8")
     started = _agent("up", "--confirm-mode", "token", "--token-file", str(token_file))
     record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert set(record) == {
+        "bundle", "confirm_mode", "listen", "pid", "requested_listen", "run_id", "token",
+    }
     assert record["token"] == "managed-test-token"
     assert "token" not in started
     if os.name == "posix":

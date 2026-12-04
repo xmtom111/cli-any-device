@@ -22,7 +22,7 @@ Software `cli-device sys abort` sends M112 over a lock-free, out-of-band HTTP ch
 - Verify tool lock (U-axis) is unlocked/horizontal, endstop LEDs respond, +X moves left / +Y moves toward front (top-down front view), and Z bed is visibly level.
 - Confirm the deck is physically clear before confirming motion.home-all or motion.home-z.
 
-## Field Verification Checklist (Required Before Live Hardware Use)
+## Hookup Verification Checklist
 - [ ] Confirm controller model (Duet 2 vs Duet 3), topology (standalone vs SBC), and exact RRF version (RRF 3.x required for /rr_model; RRF 2.x requires upgrade or /rr_status fallback).
 - [ ] Verify whether config.g still uses 192.168.1.2 (M552 P192.168.1.2 S1, M554 192.168.1.3, M553 P255.255.255.0) or lab LAN/DHCP, and whether HTTP password (M551) is set.
 - [ ] Inspect live homeall.g, homeu.g, tpre*/tpost*/tfree*, and Z homing safety policy on the Duet SD card (read-only).

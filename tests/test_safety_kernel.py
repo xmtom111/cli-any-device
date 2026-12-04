@@ -23,10 +23,12 @@ from compiler.loader import load_bundle
 from core_types import (
     ApiDialect,
     CanonicalMachineState,
+    ConfirmMode,
     ErrorCode,
     ExecutionMode,
     ExitCode,
     MachineLifecycle,
+    RiskClass,
     ToolPresence,
 )
 from daemon.registry import AdapterRegistry
@@ -44,12 +46,8 @@ def _make_jubilee_kernel(
     *,
     target: str = "in_memory",
     adapter: InMemoryFakeAdapter | None = None,
-    allow_live_hardware: bool = False,
-    review_status: str | None = None,
 ) -> tuple[SafetyKernel, InMemoryFakeAdapter]:
     bundle = load_bundle(JUBILEE_BUNDLE_DIR)
-    if review_status is not None:
-        bundle = replace(bundle, device=replace(bundle.device, review_status=review_status))
     profile = bundle.device.targets[target]
     fake = adapter or InMemoryFakeAdapter(
         target=target,
@@ -61,7 +59,6 @@ def _make_jubilee_kernel(
         target_name=target,
         supervisor=fake,
         driver=fake,
-        allow_live_hardware=allow_live_hardware,
     )
     return kernel, fake
 
@@ -181,14 +178,7 @@ def test_safety_denial_cases_emit_zero_motion() -> None:
 
 def test_real_hardware_target_requires_confirm_for_r2_motion() -> None:
     """Policy driven strictly by TargetProfile.require_confirm_for_risks (no if target ==)."""
-    fake = InMemoryFakeAdapter(
-        target="duet_real",
-        capabilities=load_bundle(JUBILEE_BUNDLE_DIR).device.targets["duet_real"].capabilities,
-        is_real_hardware=True,
-    )
-    kernel, _ = _make_jubilee_kernel(
-        target="duet_real", adapter=fake, allow_live_hardware=True, review_status="verified"
-    )
+    kernel, _ = _make_jubilee_kernel(target="duet_real")
     kernel.invoke("sys.detect")
     assert kernel.invoke("motion.home_all", confirm=True).ok is True
 
@@ -196,58 +186,6 @@ def test_real_hardware_target_requires_confirm_for_r2_motion() -> None:
     env = kernel.invoke("motion.move_safe", args={"x": 100.0, "y": 100.0}, confirm=False)
     assert env.exit_code == ExitCode.CONFIRM_REQUIRED
     assert kernel.invoke("motion.move_safe", args={"x": 100.0, "y": 100.0}, confirm=True).ok is True
-
-
-@pytest.mark.parametrize(
-    ("review_status", "allow_live_hardware", "expected"),
-    [
-        ("verified", False, ExitCode.SAFETY_DENIED),
-        ("draft", True, ExitCode.SAFETY_DENIED),
-        ("draft", False, ExitCode.SAFETY_DENIED),
-        ("verified", True, ExitCode.OK),
-    ],
-)
-def test_real_hardware_live_unlock(
-    review_status: str, allow_live_hardware: bool, expected: ExitCode
-) -> None:
-    kernel, fake = _make_jubilee_kernel(
-        target="duet_real",
-        allow_live_hardware=allow_live_hardware,
-        review_status=review_status,
-    )
-    for service in ("sys.detect", "sys.status", "sys.preflight"):
-        assert kernel.invoke(service).ok
-
-    plan = kernel.invoke("motion.home_all", dry_run=True)
-    assert plan.ok and plan.mode == ExecutionMode.DRY_RUN
-    assert plan.data["plan"]["requires_confirm_when_live"]
-    assert fake.executed_requests == []
-
-    unconfirmed = kernel.invoke("motion.home_all")
-    if expected == ExitCode.OK:
-        assert unconfirmed.exit_code == ExitCode.CONFIRM_REQUIRED
-    else:
-        assert unconfirmed.error is not None and unconfirmed.error.code == ErrorCode.E_LIVE_LOCKED
-    assert fake.executed_requests == []
-
-    result = kernel.invoke("motion.home_all", confirm=True)
-    assert result.exit_code == expected
-    if expected == ExitCode.OK:
-        assert [request.service for request in fake.executed_requests] == ["motion.home_all"]
-    else:
-        assert result.error is not None and result.error.code == ErrorCode.E_LIVE_LOCKED
-        assert fake.executed_requests == []
-        assert fake.poll_state().homed == frozenset()
-
-    assert kernel.invoke("sys.abort", dry_run=True).ok
-    assert fake.abort_count == 0
-    aborted = kernel.invoke("sys.abort")
-    assert aborted.ok and aborted.state["estop_latched"]
-    assert fake.abort_count == 1
-    if expected == ExitCode.SAFETY_DENIED:
-        reset = kernel.invoke("sys.reset_estop", confirm=True)
-        assert reset.error is not None and reset.error.code == ErrorCode.E_LIVE_LOCKED
-        assert fake.poll_state().estop_latched
 
 
 def test_grbl_sim_capability_honesty() -> None:
@@ -351,28 +289,36 @@ def radio_bundle_dir(tmp_path: Path) -> Path:
 
 def test_safety_kernel_enforces_rules_on_drafted_open_radio(radio_bundle_dir: Path) -> None:
     bundle = load_bundle(radio_bundle_dir)
-    profile = bundle.device.targets["in_memory"]
+    target = "hardware_real"
+    profile = bundle.device.targets[target]
+    assert bundle.device.review_status == "draft"
+    assert profile.require_confirm_for_risks == {RiskClass.R3_PHYSICAL_INIT, RiskClass.R4_EXPERT}
+    calibrate = bundle.catalog.services["radio.calibrate_frontend"]
+    bundle.catalog.services[calibrate.name] = replace(calibrate, requires_confirm=False)
     fake = InMemoryFakeAdapter(
-        target="in_memory",
+        target=target,
         endpoint="memory://open_radio",
         api_mode=ApiDialect.SERIAL_TEXT,
+        is_real_hardware=True,
         capabilities=profile.capabilities,
         initial_safe_z_mm=None,
     )
-    kernel = SafetyKernel(bundle=bundle, target_name="in_memory", supervisor=fake, driver=fake)
+    kernel = SafetyKernel(
+        bundle=bundle, target_name=target, supervisor=fake, driver=fake,
+        confirm_mode=ConfirmMode.TTY,
+    )
 
     assert kernel.invoke("sys.detect").ok is True
     assert kernel.invoke("radio.tune", args={"frequency_mhz": 98.5}).ok is True
     assert fake.poll_state().properties["frequency_mhz"] == 98.5
 
-    # Expert raw AT command requires --confirm
-    assert (
-        kernel.invoke("expert.send_raw_at", args={"command": "AT+INFO"}).exit_code
-        == ExitCode.CONFIRM_REQUIRED
-    )
-    assert (
-        kernel.invoke("expert.send_raw_at", args={"command": "AT+INFO"}, confirm=True).ok is True
-    )
+    for service, args in ((calibrate.name, {}), ("expert.send_raw_at", {"command": "AT+INFO"})):
+        preview = kernel.invoke(service, args=args, dry_run=True)
+        assert preview.ok and preview.data["plan"]["requires_confirm_when_live"]
+        denied = kernel.invoke(service, args=args, confirm=True)
+        assert denied.exit_code == ExitCode.CONFIRM_REQUIRED
+        assert denied.error is not None and denied.error.code == ErrorCode.E_CONFIRM_REQUIRED
+    assert [request.service for request in fake.executed_requests] == ["radio.tune"]
 
 
 @pytest.mark.parametrize(
@@ -462,7 +408,7 @@ def test_declarative_protocol_and_adapter_options_reach_adapter(radio_bundle_dir
     del device_data["review_status"]
     profile = device_data["targets"]["in_memory"]
     profile["is_real_hardware"] = True
-    profile["adapter_options"] = {"transport": {"baud": 115200}, "allow_live_hardware": True}
+    profile["adapter_options"] = {"transport": {"baud": 115200}}
     device_path.write_text(yaml.safe_dump(device_data))
 
     catalog_path = radio_bundle_dir / "catalog.yaml"
@@ -488,32 +434,25 @@ def test_declarative_protocol_and_adapter_options_reach_adapter(radio_bundle_dir
     registry.register("in_memory", factory)
     args = {"frequency_mhz": 98.5}
 
-    daemon = DeviceDaemon(bundle=bundle, registry=registry, allow_live_hardware=True)
-    assert daemon.dispatch(target="in_memory", service="sys.detect").ok
-    locked = daemon.dispatch(target="in_memory", service="radio.tune", args=args, confirm=True)
-    assert locked.error is not None and locked.error.code == ErrorCode.E_LIVE_LOCKED
-    daemon.close()
-
-    verified = replace(bundle, device=replace(bundle.device, review_status="verified"))
-    daemon = DeviceDaemon(bundle=verified, registry=registry)
-    locked = daemon.dispatch(target="in_memory", service="radio.tune", args=args, confirm=True)
-    assert locked.error is not None and locked.error.code == ErrorCode.E_LIVE_LOCKED
-    assert configs[-1].options["allow_live_hardware"] is False
-    assert fake.executed_requests == []
-    daemon.close()
-
-    daemon = DeviceDaemon(bundle=verified, registry=registry, allow_live_hardware=True)
+    daemon = DeviceDaemon(bundle=bundle, registry=registry, confirm_mode=ConfirmMode.TOKEN)
     try:
         assert daemon.dispatch(target="in_memory", service="sys.detect").ok
         pending = daemon.dispatch(target="in_memory", service="radio.tune", args=args)
         assert pending.exit_code == ExitCode.CONFIRM_REQUIRED
+        forged = daemon.dispatch(target="in_memory", service="radio.tune", args=args, confirm=True)
+        assert forged.exit_code == ExitCode.CONFIRM_REQUIRED
+        assert fake.executed_requests == []
+        preview = daemon.dispatch(target="in_memory", service="radio.tune", args=args, dry_run=True)
+        assert preview.ok and preview.data["plan"]["requires_confirm_when_live"]
+        plan_id = preview.data["plan"]["plan_id"]
+        assert daemon.approve_plan(plan_id).ok
         confirmed = daemon.dispatch(
-            target="in_memory", service="radio.tune", args=args, confirm=True
+            target="in_memory", service="radio.tune", args=args, plan_id=plan_id,
         )
         assert confirmed.ok
         assert fake.executed_requests[0].protocol == protocol
         assert configs[-1].options["transport"] == {"baud": 115200}
-        assert configs[-1].options["allow_live_hardware"] is True
+        assert configs[-1].options["is_real_hardware"] is True
     finally:
         daemon.close()
 
@@ -564,9 +503,7 @@ def test_core_kernel_has_no_deck_or_well_service_dispatch() -> None:
 
 def test_unverified_hookup_allows_readonly_preflight_but_blocks_actuation() -> None:
     fake = InMemoryFakeAdapter(target="duet_real", is_real_hardware=True, hookup_verified=False)
-    kernel, _ = _make_jubilee_kernel(
-        target="duet_real", adapter=fake, allow_live_hardware=True, review_status="verified"
-    )
+    kernel, _ = _make_jubilee_kernel(target="duet_real", adapter=fake)
 
     assert kernel.invoke("sys.detect").ok is True
     assert kernel.invoke("sys.preflight").ok is True

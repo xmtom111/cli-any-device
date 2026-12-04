@@ -1,8 +1,8 @@
 """Generic semi-automated bundle drafter (interface + manual/host API -> YAML bundle).
 
 Uses Python AST inspection ONLY — never imports or executes untrusted vendor host code.
-Produces a human-reviewable draft bundle marked ``review_status: draft`` that immediately
-compiles via ``cli-device bundle build`` and runs against the generic daemon + safety_kernel.
+Draft bundles compile via ``cli-device bundle build`` and run with the generic daemon
+and safety kernel. The ``review_status`` field records author review metadata.
 """
 
 from __future__ import annotations
@@ -429,7 +429,7 @@ def _base_system_services(*, reset_fail_safe: str) -> list[dict[str, Any]]:
         },
         {
             "name": "sys.reset_estop",
-            "summary": "Clear latched e-stop after physical inspection (requires --confirm).",
+            "summary": "Clear the latched e-stop after physical inspection and confirmation.",
             "returns_summary": "lifecycle=IDLE",
             "risk_class": "R3_PHYSICAL_INIT",
             "args": [],
@@ -507,7 +507,7 @@ def draft_bundle(
         "hookup": {
             "primary_interface": f"{interface_type} ({endpoint})",
             "default_endpoint": endpoint,
-            "fallback_interface": "Diagnostic read-only console (review before production).",
+            "fallback_interface": "Read-only diagnostic console.",
             "completion_semantics": (
                 "Hardware/simulator adapters MUST wait for device acknowledgement/idle state via "
                 "SupervisorChannel.await_settled() before returning exit code 0; the built-in "
@@ -520,7 +520,7 @@ def draft_bundle(
             ),
             "preflight_prohibitions": prohibitions,
             "field_verification_required": [
-                "Human review and sign-off on drafted safety limits, risk classes, and wiring.",
+                "Check safety limits against the device documentation and verify the wiring.",
                 "Verify physical emergency stop / power disconnect before live operation.",
                 f"Verify actual interface address/port matches {endpoint}.",
             ],
@@ -565,10 +565,10 @@ def draft_bundle(
                 "is_real_hardware": True,
                 "default_endpoint": endpoint,
                 "capabilities": all_caps,
-                "require_confirm_for_risks": ["R2_MOTION", "R3_PHYSICAL_INIT", "R4_EXPERT"],
+                "require_confirm_for_risks": ["R3_PHYSICAL_INIT", "R4_EXPERT"],
                 "notes": (
-                    "Real hardware target placeholder. Implement SupervisorChannel + ActionDriver "
-                    "and complete human sign-off before live use."
+                    "Configure a compatible adapter for this hardware target or implement "
+                    "SupervisorChannel and ActionDriver."
                 ),
             },
         },

@@ -32,13 +32,11 @@ class DeviceDaemon:
         bundle: DeviceBundle,
         registry: AdapterRegistry | None = None,
         endpoint_overrides: dict[str, str] | None = None,
-        allow_live_hardware: bool = False,
         confirm_mode: ConfirmMode = ConfirmMode.FLAG,
     ) -> None:
         self._bundle = bundle
         self._registry = registry or AdapterRegistry()
         self._endpoint_overrides = dict(endpoint_overrides or {})
-        self._allow_live_hardware = allow_live_hardware
         self.confirm_mode = confirm_mode
         self._approvals = ApprovalStore()
         self._session_lock = threading.Lock()
@@ -77,7 +75,6 @@ class DeviceDaemon:
                     "is_real_hardware": profile.is_real_hardware,
                     "device_id": self._bundle.device.device_id,
                     "device_kind": self._bundle.device.device_kind,
-                    "allow_live_hardware": self._allow_live_hardware,
                 },
             )
             pair = self._registry.create(profile.adapter_id, cfg)
@@ -86,7 +83,6 @@ class DeviceDaemon:
                 target_name=target_name,
                 supervisor=pair.supervisor,
                 driver=pair.driver,
-                allow_live_hardware=self._allow_live_hardware,
                 confirm_mode=self.confirm_mode,
                 approvals=self._approvals,
             )

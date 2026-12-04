@@ -65,12 +65,6 @@ def _parse_endpoint_overrides(values: tuple[str, ...]) -> dict[str, str]:
     multiple=True,
     help="Override target endpoint as TARGET=ENDPOINT (repeatable).",
 )
-@click.option(
-    "--allow-live-hardware",
-    is_flag=True,
-    default=False,
-    help="Enable live mutations on real targets in verified device bundles.",
-)
 @click.option("--listen", help="Local IPC URI (unix:///path/to.sock or loopback tcp://host:port).")
 @click.option("--token-file", type=click.Path(path_type=Path), help="Read the TCP bearer token.")
 @click.option(
@@ -78,14 +72,13 @@ def _parse_endpoint_overrides(values: tuple[str, ...]) -> dict[str, str]:
     type=click.Choice([ConfirmMode.TTY.value, ConfirmMode.TOKEN.value]),
     default=ConfirmMode.TTY.value,
     show_default=True,
-    help="Require human approval for live changes.",
+    help="Set the human approval mode for actions that require confirmation.",
 )
 @click.option("--run-dir", type=click.Path(path_type=Path, file_okay=False), hidden=True)
 def main(
     bundle: str,
     socket_path: str,
     endpoints: tuple[str, ...],
-    allow_live_hardware: bool,
     listen: str | None,
     token_file: Path | None,
     confirm_mode: str,
@@ -103,7 +96,6 @@ def main(
     daemon = DeviceDaemon(
         bundle=loaded,
         endpoint_overrides=_parse_endpoint_overrides(endpoints),
-        allow_live_hardware=allow_live_hardware,
         confirm_mode=ConfirmMode(confirm_mode),
     )
     server: DaemonIPCServer | DaemonTCPServer

@@ -58,13 +58,11 @@ The managed daemon defaults to authenticated loopback TCP on an automatically as
 
 ### Human approval
 
-Start the daemon with `--confirm-mode=tty` (the default) or `--confirm-mode=token`. For a one-off action, a human can use `--confirm` in an interactive terminal. For an agent workflow, preview the action with `--dry-run`, have a human run `cli-device approve <plan_id>` in an interactive terminal, then repeat the same action with `--plan-id <plan_id>`. Plans are single-use and bound to the target, arguments, and machine state.
+Ordinary commands execute as soon as the target is connected and the command's safety checks pass. The service and target declarations determine which actions require confirmation. The daemon's `--confirm-mode` setting controls how it handles those actions.
+
+With `--confirm-mode=tty` (the default) or `--confirm-mode=token`, a human can use `--confirm` in an interactive terminal. For an agent workflow, preview the action with `--dry-run`, have a human run `cli-device approve <plan_id>` in an interactive terminal, then repeat the same action with `--plan-id <plan_id>`. Plans are single-use and bound to the target, arguments, and machine state.
 
 For repeated actions, a human can use `cli-device lease grant` with a target, a TTL in seconds, a maximum risk, and optional `--allow-service` restrictions. Use `cli-device lease status` and `cli-device lease revoke` to inspect or end the lease.
-
-### Live hardware
-
-Unlocking mutations on a real target requires both `review_status: verified` in `device.yaml` and `cli-device-d --allow-live-hardware` (also available via `cli-device up --allow-live-hardware`). Approval, capability, and safety checks still apply.
 
 ## Device bundles and adapters
 

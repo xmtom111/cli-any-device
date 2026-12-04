@@ -76,8 +76,8 @@ def test_onboarding_skill_frontmatter_and_protocol() -> None:
         "device.yaml", "catalog.yaml", "cli-device bundle draft", "scpi_generic", "http_json",
         "moonraker_http", "adapter_options", "protocol", "SupervisorChannel", "ActionDriver",
         "R0_READ", "R4_EXPERT", "bounds", "confirm_if", "preconditions", "postconditions",
-        "fail_safe", "SafetyKernel", "review_status: draft", "review_status: verified",
-        "cli-device-d --allow-live-hardware", "cli-device bundle validate <bundle>",
+        "fail_safe", "SafetyKernel", "safety_limits", "requires_confirm: true",
+        "cli-device bundle validate <bundle>",
         "cli-device bundle build <bundle> --check", "pytest tests/adapter_compliance",
     ):
         assert term in text
@@ -212,9 +212,16 @@ def test_mcp_stdio_with_authenticated_daemon_and_human_approval(tmp_path: Path) 
             assert {"X", "Y", "Z"} <= set(homed["state"]["homed"])
             assert _agent(*base, "sys", "status")["state"] == homed["state"]
 
+            preview = _envelope(call("motion_move_safe", x=10, y=20, dry_run=True))
+            assert preview["data"]["plan"]["requires_confirm_when_live"] is False
+            assert preview["state"] == homed["state"]
+            moved = _envelope(call("motion_move_safe", x=10, y=20))
+            assert moved["state"]["pos"]["X"] == 10
+            assert moved["state"]["pos"]["Y"] == 20
+
             denied = _envelope(call("motion_move_to", x=9999, y=0, z=0), ExitCode.SAFETY_DENIED)
             assert denied["error"]["code"] == ErrorCode.E_OUT_OF_BOUNDS
-            assert denied["state"] == homed["state"]
+            assert denied["state"] == moved["state"]
             for name in ("expert_gcode", "not_a_tool"):
                 assert request("tools/call", name=name)["error"]["code"] == -32602
             assert request("tools/call", name="sys_detect", arguments=[])["error"]["code"] == -32602
